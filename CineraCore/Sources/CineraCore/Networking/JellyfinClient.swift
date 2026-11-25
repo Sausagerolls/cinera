@@ -1,0 +1,579 @@
+import Foundation
+
+public enum JellyfinError: LocalizedError, Sendable {
+    case invalidURL
+    case http(Int)
+    case unauthorized
+    case decoding(String)
+    case message(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "That server address doesn't look right."
+        case .http(let c): return "The server returned an error (\(c))."
+        case .unauthorized: return "Incorrect username or password."
+        case .decoding(let m): return "Unexpected response from server. \(m)"
+        case .message(let m): return m
+        }
+    }
+}
+
+/// Fields requested for most item lists. Kept lean: media streams are only
+/// fetched on detail pages.
+public enum ItemFields {
+    public static let list = "SortName,PrimaryImageAspectRatio,Overview,Genres,DateCreated,ParentId,MediaSourceCount,ProductionYear,OfficialRating,CommunityRating,RunTimeTicks,ChildCount,RecursiveItemCount,Status"
+    public static let detail = list + ",People,Studios,Taglines,MediaSources,MediaStreams,Chapters,Trickplay,ProviderIds,CriticRating,OriginalTitle,EndDate,PremiereDate,RemoteTrailers,LocalTrailerCount,SpecialFeatureCount,ProductionLocations"
+    public static let episode = list + ",MediaSources,MediaStreams,Trickplay,Chapters,PremiereDate,ProviderIds"
+}
+
+public enum SortOrder: String, CaseIterable, Identifiable, Sendable, Codable {
+    case title = "SortName"
+    case dateAdded = "DateCreated"
+    case releaseDate = "PremiereDate"
+    case rating = "CommunityRating"
+    case runtime = "Runtime"
+    case lastPlayed = "DatePlayed"
+    case random = "Random"
+
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .title: return "Title"
+        case .dateAdded: return "Date Added"
+        case .releaseDate: return "Release Date"
+        case .rating: return "Rating"
+        case .runtime: return "Runtime"
+        case .lastPlayed: return "Last Watched"
+        case .random: return "Random"
+        }
+    }
+    /// Natural direction: A–Z ascending, everything else newest/highest first.
+    public var defaultAscending: Bool { self == .title || self == .runtime }
+}
+
+public enum ResolutionFilter: String, CaseIterable, Identifiable, Sendable, Codable {
+    case any, uhd, hd, sd
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .any: return "Any Resolution"
+        case .uhd: return "4K"
+        case .hd: return "HD"
+        case .sd: return "SD"
+        }
+    }
+}
+
+public enum WatchFilter: String, CaseIterable, Identifiable, Sendable, Codable {
+    case all, unwatched, watched, favourites, inProgress
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .all: return "All"
+        case .unwatched: return "Unwatched"
+        case .watched: return "Watched"
+        case .favourites: return "Favourites"
+        case .inProgress: return "In Progress"
+        }
+    }
+}
+
+/// Thin async wrapper around the Jellyfin REST API (10.9+).
+public struct JellyfinClient: Sendable {
+    public let baseURL: URL
+    public let token: String?
+    public let userId: String?
+    let deviceName: String
+
+    public init(baseURL: URL, token: String?, userId: String?, deviceName: String) {
+        self.baseURL = baseURL
+        self.token = token
+        self.userId = userId
+        self.deviceName = deviceName
+    }
+
+    private static let session: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 20
+        cfg.waitsForConnectivity = false
+        cfg.httpMaximumConnectionsPerHost = 6
+        return URLSession(configuration: cfg)
+    }()
+
+    public var authHeader: String { AppIdentity.authHeader(token: token, deviceName: deviceName) }
+
+    // MARK: Core
+
+    func url(_ path: String, _ query: [String: String?] = [:]) throws -> URL {
+        guard var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { throw JellyfinError.invalidURL }
+        comps.path = (comps.path.hasSuffix("/") ? String(comps.path.dropLast()) : comps.path) + path
+        let items = query.compactMap { k, v in v.map { URLQueryItem(name: k, value: $0) } }
+        if !items.isEmpty { comps.queryItems = items.sorted { $0.name < $1.name } }
+        guard let u = comps.url else { throw JellyfinError.invalidURL }
+        return u
+    }
+
+    private func request(_ method: String, _ path: String, _ query: [String: String?] = [:], body: Data? = nil) throws -> URLRequest {
+        var req = URLRequest(url: try url(path, query))
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(authHeader, forHTTPHeaderField: "Authorization")
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return req
+    }
+
+    @discardableResult
+    private func send(_ req: URLRequest) async throws -> Data {
+        let (data, response) = try await Self.session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw JellyfinError.http(-1) }
+        if http.statusCode == 401 {
+            if token != nil { await MainActor.run { Session.shared.handleSessionExpired() } }
+            throw JellyfinError.unauthorized
+        }
+        guard (200..<300).contains(http.statusCode) else { throw JellyfinError.http(http.statusCode) }
+        await MainActor.run { Connectivity.shared.noteServerReachable() }
+        return data
+    }
+
+    private func get<T: Decodable>(_ path: String, _ query: [String: String?] = [:], as: T.Type = T.self) async throws -> T {
+        let data = try await send(try request("GET", path, query))
+        return try decode(data)
+    }
+
+    private func post<T: Decodable>(_ path: String, _ query: [String: String?] = [:], body: some Encodable, as: T.Type = T.self) async throws -> T {
+        let data = try await send(try request("POST", path, query, body: try JellyfinCoding.encoder.encode(body)))
+        return try decode(data)
+    }
+
+    private func decode<T: Decodable>(_ data: Data) throws -> T {
+        do { return try JellyfinCoding.decoder.decode(T.self, from: data) }
+        catch { throw JellyfinError.decoding(String(describing: error).prefix(200).description) }
+    }
+
+    private var uid: String {
+        get throws {
+            guard let userId else { throw JellyfinError.message("Not signed in.") }
+            return userId
+        }
+    }
+
+    // MARK: Auth
+
+    public func publicInfo() async throws -> PublicSystemInfo {
+        try await get("/System/Info/Public")
+    }
+
+    /// Public info plus the base URL the server actually answered on, after
+    /// following redirects (e.g. http → https, or a reverse proxy adding a
+    /// path). Signing in must use that final URL: a POST that gets redirected
+    /// turns into a GET and the server answers 404.
+    public func discoverBase() async throws -> (URL, PublicSystemInfo) {
+        let req = try request("GET", "/System/Info/Public")
+        let (data, response) = try await Self.session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw JellyfinError.http(-1) }
+        guard (200..<300).contains(http.statusCode) else { throw JellyfinError.http(http.statusCode) }
+        let info: PublicSystemInfo = try decode(data)
+        guard info.id != nil || info.version != nil else { throw JellyfinError.message("Not a Jellyfin server.") }
+        var base = baseURL
+        if let final = http.url, var comps = URLComponents(url: final, resolvingAgainstBaseURL: false) {
+            let suffix = "/System/Info/Public"
+            if let r = comps.path.range(of: suffix, options: [.caseInsensitive, .backwards]) {
+                comps.path = String(comps.path[..<r.lowerBound])
+            }
+            comps.query = nil
+            comps.fragment = nil
+            if let u = comps.url { base = u }
+        }
+        return (base, info)
+    }
+
+    struct AuthBody: Encodable { let username: String; let pw: String }
+
+    public func authenticate(username: String, password: String) async throws -> AuthenticationResult {
+        try await post("/Users/AuthenticateByName", body: AuthBody(username: username, pw: password))
+    }
+
+    public func quickConnectEnabled() async throws -> Bool {
+        try await get("/QuickConnect/Enabled")
+    }
+
+    public func quickConnectInitiate() async throws -> QuickConnectResult {
+        let data = try await send(try request("POST", "/QuickConnect/Initiate"))
+        return try decode(data)
+    }
+
+    public func quickConnectState(secret: String) async throws -> QuickConnectResult {
+        try await get("/QuickConnect/Connect", ["secret": secret])
+    }
+
+    /// Approves a Quick Connect code with this (signed-in) client's token.
+    @discardableResult
+    public func quickConnectAuthorize(code: String) async throws -> Bool {
+        let data = try await send(try request("POST", "/QuickConnect/Authorize", ["code": code, "userId": userId]))
+        return (try? JellyfinCoding.decoder.decode(Bool.self, from: data)) ?? true
+    }
+
+    struct SecretBody: Encodable { let secret: String }
+
+    public func authenticateQuickConnect(secret: String) async throws -> AuthenticationResult {
+        try await post("/Users/AuthenticateWithQuickConnect", body: SecretBody(secret: secret))
+    }
+
+    public func currentUser() async throws -> UserDto {
+        try await get("/Users/Me")
+    }
+
+    public func logout() async throws {
+        try await send(try request("POST", "/Sessions/Logout"))
+    }
+
+    // MARK: Library
+
+    public func userViews() async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/UserViews", ["userId": try uid])
+        return r.items
+    }
+
+    public struct ItemQuery: Sendable {
+        public var parentId: String?
+        public var types: [ItemKind] = []
+        public var recursive = true
+        public var sort: SortOrder = .title
+        public var ascending = true
+        public var filter: WatchFilter = .all
+        public var genres: [String] = []
+        public var searchTerm: String?
+        public var limit: Int?
+        public var startIndex: Int?
+        public var fields = ItemFields.list
+        public var ids: [String]?
+        public var hasTrickplay: Bool?
+        public var years: [Int] = []
+        public var officialRatings: [String] = []
+        public var resolution: ResolutionFilter = .any
+        public var startsFrom: String?
+        /// Only items whose sort name is before this (used to count position).
+        public var before: String?
+
+        public init(parentId: String? = nil, types: [ItemKind] = []) {
+            self.parentId = parentId
+            self.types = types
+        }
+    }
+
+    public func items(_ q: ItemQuery) async throws -> ItemsResponse {
+        var query: [String: String?] = [
+            "userId": try uid,
+            "parentId": q.parentId,
+            "recursive": q.recursive ? "true" : "false",
+            "sortBy": q.sort == .title ? "SortName" : "\(q.sort.rawValue),SortName",
+            "sortOrder": q.ascending ? "Ascending" : "Descending",
+            "fields": q.fields,
+            "enableImageTypes": "Primary,Backdrop,Thumb,Logo",
+            "imageTypeLimit": "1",
+            "searchTerm": q.searchTerm,
+            "limit": q.limit.map(String.init),
+            "startIndex": q.startIndex.map(String.init),
+            "ids": q.ids?.joined(separator: ","),
+        ]
+        if !q.types.isEmpty { query["includeItemTypes"] = q.types.map(\.rawValue).joined(separator: ",") }
+        if !q.genres.isEmpty { query["genres"] = q.genres.joined(separator: "|") }
+        if !q.years.isEmpty { query["years"] = q.years.map(String.init).joined(separator: ",") }
+        if !q.officialRatings.isEmpty { query["officialRatings"] = q.officialRatings.joined(separator: "|") }
+        switch q.resolution {
+        case .any: break
+        case .uhd: query["is4K"] = "true"
+        case .hd: query["isHd"] = "true"
+        case .sd: query["isHd"] = "false"
+        }
+        if let l = q.startsFrom { query["nameStartsWithOrGreater"] = l }
+        if let l = q.before { query["nameLessThan"] = l }
+        switch q.filter {
+        case .all: break
+        case .unwatched: query["filters"] = "IsUnplayed"
+        case .watched: query["filters"] = "IsPlayed"
+        case .favourites: query["filters"] = "IsFavorite"
+        case .inProgress: query["filters"] = "IsResumable"
+        }
+        return try await get("/Items", query)
+    }
+
+    public func item(_ id: String) async throws -> BaseItem {
+        try await get("/Items/\(id)", ["userId": try uid, "fields": ItemFields.detail])
+    }
+
+    public func resume(parentId: String? = nil, limit: Int = 20) async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/UserItems/Resume", [
+            "userId": try uid, "limit": String(limit), "parentId": parentId, "mediaTypes": "Video",
+            "fields": ItemFields.list, "enableImageTypes": "Primary,Backdrop,Thumb,Logo",
+            "imageTypeLimit": "1",
+        ])
+        return r.items
+    }
+
+    public func nextUp(seriesId: String? = nil, parentId: String? = nil, limit: Int = 20) async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/Shows/NextUp", [
+            "userId": try uid, "limit": String(limit), "seriesId": seriesId, "parentId": parentId,
+            "fields": ItemFields.list, "enableResumable": "false", "enableRewatching": "false",
+            "enableImageTypes": "Primary,Backdrop,Thumb,Logo", "imageTypeLimit": "1",
+        ])
+        return r.items
+    }
+
+    public func latest(parentId: String? = nil, types: [ItemKind], limit: Int = 20) async throws -> [BaseItem] {
+        try await get("/Items/Latest", [
+            "userId": try uid, "parentId": parentId, "limit": String(limit),
+            "includeItemTypes": types.map(\.rawValue).joined(separator: ","),
+            "fields": ItemFields.list, "groupItems": "true",
+            "enableImageTypes": "Primary,Backdrop,Thumb,Logo", "imageTypeLimit": "1",
+        ])
+    }
+
+    public func seasons(seriesId: String) async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/Shows/\(seriesId)/Seasons", [
+            "userId": try uid, "fields": ItemFields.list,
+        ])
+        return r.items
+    }
+
+    public func episodes(seriesId: String, seasonId: String? = nil) async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/Shows/\(seriesId)/Episodes", [
+            "userId": try uid, "seasonId": seasonId, "fields": ItemFields.episode,
+        ])
+        return r.items
+    }
+
+    /// The episode after `episodeId`, if any.
+    public func episode(after episodeId: String, seriesId: String) async throws -> BaseItem? {
+        let r: ItemsResponse = try await get("/Shows/\(seriesId)/Episodes", [
+            "userId": try uid, "startItemId": episodeId, "limit": "2", "fields": ItemFields.episode,
+        ])
+        return r.items.dropFirst().first
+    }
+
+    public func similar(_ id: String, limit: Int = 16) async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/Items/\(id)/Similar", [
+            "userId": try uid, "limit": String(limit), "fields": ItemFields.list,
+        ])
+        return r.items
+    }
+
+    public func genres(parentId: String?, types: [ItemKind]) async throws -> [String] {
+        let r: ItemsResponse = try await get("/Genres", [
+            "userId": try uid, "parentId": parentId,
+            "includeItemTypes": types.map(\.rawValue).joined(separator: ","),
+            "sortBy": "SortName",
+        ])
+        return r.items.compactMap(\.name)
+    }
+
+    public func search(_ term: String, limit: Int = 40) async throws -> [BaseItem] {
+        var q = ItemQuery(types: [.movie, .series, .episode])
+        q.searchTerm = term
+        q.limit = limit
+        q.sort = .title
+        return try await items(q).items
+    }
+
+    /// Films and shows a person appears in, newest first.
+    public func personItems(_ personId: String) async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/Items", [
+            "userId": try uid, "personIds": personId, "recursive": "true",
+            "includeItemTypes": "Movie,Series", "sortBy": "PremiereDate,SortName", "sortOrder": "Descending",
+            "fields": ItemFields.list, "enableImageTypes": "Primary,Backdrop,Thumb", "imageTypeLimit": "1",
+        ])
+        return r.items
+    }
+
+    /// Items inside a collection (box set), in release order.
+    public func collectionItems(_ id: String) async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/Items", [
+            "userId": try uid, "parentId": id, "sortBy": "PremiereDate,ProductionYear,SortName",
+            "sortOrder": "Ascending", "fields": ItemFields.list,
+            "enableImageTypes": "Primary,Backdrop,Thumb,Logo", "imageTypeLimit": "1",
+        ])
+        return r.items
+    }
+
+    // MARK: Playlists (watchlist)
+
+    public func findPlaylist(named name: String) async throws -> BaseItem? {
+        let r: ItemsResponse = try await get("/Items", [
+            "userId": try uid, "includeItemTypes": "Playlist", "recursive": "true", "searchTerm": name,
+        ])
+        return r.items.first { $0.name == name }
+    }
+
+    struct NewPlaylist: Encodable { let name: String; let ids: [String]; let userId: String; let mediaType: String }
+    struct Created: Decodable { let id: String }
+
+    public func createPlaylist(named name: String, ids: [String]) async throws -> String {
+        let created: Created = try await post("/Playlists", body: NewPlaylist(name: name, ids: ids, userId: try uid, mediaType: "Video"))
+        return created.id
+    }
+
+    public func playlistItems(_ id: String) async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/Playlists/\(id)/Items", [
+            "userId": try uid, "fields": ItemFields.list,
+            "enableImageTypes": "Primary,Backdrop,Thumb,Logo", "imageTypeLimit": "1",
+        ])
+        return r.items
+    }
+
+    public func addToPlaylist(_ id: String, itemIds: [String]) async throws {
+        try await send(try request("POST", "/Playlists/\(id)/Items", ["ids": itemIds.joined(separator: ","), "userId": try uid]))
+    }
+
+    public func removeFromPlaylist(_ id: String, entryIds: [String]) async throws {
+        try await send(try request("DELETE", "/Playlists/\(id)/Items", ["entryIds": entryIds.joined(separator: ",")]))
+    }
+
+    public func localTrailers(_ id: String) async throws -> [BaseItem] {
+        try await get("/Items/\(id)/LocalTrailers", ["userId": try uid, "fields": ItemFields.episode])
+    }
+
+    public func specialFeatures(_ id: String) async throws -> [BaseItem] {
+        try await get("/Items/\(id)/SpecialFeatures", ["userId": try uid, "fields": ItemFields.episode])
+    }
+
+    public func officialRatings(parentId: String?) async throws -> [String] {
+        struct R: Decodable { let officialRatings: [String]? }
+        let r: R = try await get("/Items/Filters", ["userId": try uid, "parentId": parentId])
+        return r.officialRatings ?? []
+    }
+
+    public func chapterImageURL(itemId: String, index: Int, tag: String?, width: Int = 400) -> URL? {
+        try? url("/Items/\(itemId)/Images/Chapter/\(index)", ["fillWidth": String(width), "quality": "85", "tag": tag])
+    }
+
+    public func mediaSegments(_ itemId: String) async throws -> [MediaSegment] {
+        let r: SegmentsResponse = try await get("/MediaSegments/\(itemId)")
+        return r.items
+    }
+
+    // MARK: User data
+
+    public func setFavourite(_ id: String, _ value: Bool) async throws {
+        try await send(try request(value ? "POST" : "DELETE", "/UserFavoriteItems/\(id)", ["userId": try uid]))
+    }
+
+    public func setPlayed(_ id: String, _ value: Bool) async throws {
+        try await send(try request(value ? "POST" : "DELETE", "/UserPlayedItems/\(id)", ["userId": try uid]))
+    }
+
+    struct UserDataBody: Encodable {
+        var playbackPositionTicks: Int64?
+        var played: Bool?
+        var lastPlayedDate: Date?
+    }
+
+    /// Writes a resume position (used to sync offline viewing).
+    public func updatePosition(_ id: String, ticks: Int64, played: Bool, at date: Date) async throws {
+        let body = try JellyfinCoding.encoder.encode(UserDataBody(playbackPositionTicks: ticks, played: played, lastPlayedDate: date))
+        try await send(try request("POST", "/UserItems/\(id)/UserData", ["userId": try uid], body: body))
+    }
+
+    // MARK: Playback
+
+    public struct PlaybackInfoRequest: Encodable, Sendable {
+        public var userId: String?
+        public var maxStreamingBitrate: Int?
+        public var startTimeTicks: Int64?
+        public var audioStreamIndex: Int?
+        public var subtitleStreamIndex: Int?
+        public var mediaSourceId: String?
+        public var deviceProfile: DeviceProfile
+        public var enableDirectPlay = true
+        public var enableDirectStream = true
+        public var enableTranscoding = true
+        public var allowVideoStreamCopy = true
+        public var allowAudioStreamCopy = true
+        public var autoOpenLiveStream = true
+
+        public init(maxStreamingBitrate: Int? = nil, deviceProfile: DeviceProfile) {
+            self.maxStreamingBitrate = maxStreamingBitrate
+            self.deviceProfile = deviceProfile
+        }
+    }
+
+    public func playbackInfo(_ itemId: String, _ body: PlaybackInfoRequest) async throws -> PlaybackInfoResponse {
+        var b = body
+        b.userId = try uid
+        return try await post("/Items/\(itemId)/PlaybackInfo", ["userId": try uid], body: b)
+    }
+
+    public struct PlaybackReport: Encodable, Sendable {
+        public var itemId: String
+        public var mediaSourceId: String?
+        public var playSessionId: String?
+        public var positionTicks: Int64?
+        public var isPaused: Bool?
+        public var isMuted: Bool?
+        public var playMethod: String?
+        public var audioStreamIndex: Int?
+        public var subtitleStreamIndex: Int?
+        public var canSeek: Bool? = true
+        public var failed: Bool?
+
+        public init(itemId: String) { self.itemId = itemId }
+    }
+
+    public func reportStart(_ r: PlaybackReport) async {
+        _ = try? await send(try request("POST", "/Sessions/Playing", body: JellyfinCoding.encoder.encode(r)))
+    }
+
+    public func reportProgress(_ r: PlaybackReport) async {
+        _ = try? await send(try request("POST", "/Sessions/Playing/Progress", body: JellyfinCoding.encoder.encode(r)))
+    }
+
+    public func reportStopped(_ r: PlaybackReport) async {
+        _ = try? await send(try request("POST", "/Sessions/Playing/Stopped", body: JellyfinCoding.encoder.encode(r)))
+    }
+
+    public func stopTranscode(playSessionId: String) async {
+        _ = try? await send(try request("DELETE", "/Videos/ActiveEncodings", [
+            "deviceId": AppIdentity.deviceId, "playSessionId": playSessionId,
+        ]))
+    }
+
+    // MARK: URLs
+
+    /// Resolves a server-relative path (e.g. a TranscodingUrl) against the base URL.
+    public func absolute(_ relative: String) -> URL? {
+        if relative.hasPrefix("http") { return URL(string: relative) }
+        return URL(string: baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + relative)
+    }
+
+    public func directPlayURL(itemId: String, source: MediaSource, playSessionId: String?) -> URL? {
+        try? url("/Videos/\(itemId)/stream", [
+            "static": "true", "mediaSourceId": source.id, "deviceId": AppIdentity.deviceId,
+            "playSessionId": playSessionId, "tag": source.eTag, "api_key": token,
+        ])
+    }
+
+    public func originalDownloadURL(itemId: String) -> URL? {
+        try? url("/Items/\(itemId)/Download", ["api_key": token])
+    }
+
+    public func subtitleURL(itemId: String, sourceId: String, index: Int, format: String = "vtt") -> URL? {
+        try? url("/Videos/\(itemId)/\(sourceId)/Subtitles/\(index)/0/Stream.\(format)", ["api_key": token])
+    }
+
+    public func trickplayTileURL(itemId: String, sourceId: String, width: Int, index: Int) -> URL? {
+        try? url("/Videos/\(itemId)/Trickplay/\(width)/\(index).jpg", ["mediaSourceId": sourceId, "api_key": token])
+    }
+
+    public func personImageURL(_ p: Person, width: Int = 240) -> URL? {
+        guard let tag = p.primaryImageTag else { return nil }
+        return try? url("/Items/\(p.id)/Images/Primary", ["fillWidth": String(width), "quality": "90", "tag": tag])
+    }
+
+    public func imageURL(itemId: String, type: ImageType, tag: String?, width: Int, index: Int? = nil) -> URL? {
+        var path = "/Items/\(itemId)/Images/\(type.path)"
+        if let index { path += "/\(index)" }
+        return try? url(path, ["fillWidth": String(width), "quality": "90", "tag": tag])
+    }
+}

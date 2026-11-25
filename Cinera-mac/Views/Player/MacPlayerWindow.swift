@@ -1,0 +1,580 @@
+import SwiftUI
+import AVKit
+import AppKit
+import CineraCore
+
+/// One player window. Hover to show controls; keyboard shortcuts via the
+/// Playback menu; double-click for full screen.
+struct MacPlayerWindow: View {
+    let request: PlayRequest
+    /// Set when playing inside the main window rather than its own window.
+    var onClose: (() -> Void)? = nil
+
+    @State private var controller: PlayerController
+    @State private var controlsVisible = true
+    @State private var hideTask: Task<Void, Never>?
+    @State private var window: NSWindow?
+    @State private var pip = MacPiP()
+    @State private var fill = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(request: PlayRequest, onClose: (() -> Void)? = nil) {
+        self.request = request
+        self.onClose = onClose
+        _controller = State(initialValue: PlayerController(item: request.item))
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black
+            Group {
+                if let mpv = controller.mpv {
+                    MacMPVSurface(engine: mpv)
+                } else {
+                    MacVideoSurface(player: controller.player, fill: fill, pip: pip)
+                }
+            }
+                .onTapGesture(count: 2) { window?.toggleFullScreen(nil) }
+                .onTapGesture { controller.togglePlay() }
+
+            SubtitleOverlay(text: controller.subtitleText, raised: controlsVisible)
+
+            if controller.isBuffering && controller.errorMessage == nil {
+                ProgressView().controlSize(.large).allowsHitTesting(false)
+            }
+
+            if controlsVisible {
+                MacPlayerControls(controller: controller, pip: pip, fill: $fill,
+                                  toggleFullScreen: { window?.toggleFullScreen(nil) },
+                                  close: onClose.map { _ in { close() } })
+                    .transition(.opacity)
+            }
+
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    if let seg = controller.activeSegment, controller.upNextCountdown == nil {
+                        Button { controller.skipActiveSegment() } label: {
+                            Label(seg.skipLabel, systemImage: "forward.fill")
+                                .font(.headline).padding(.horizontal, 22).frame(height: 44)
+                                .cineraGlass(in: Capsule(), interactive: true)
+                        }
+                        .buttonStyle(PressScaleStyle())
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                    if let next = controller.nextEpisode, let c = controller.upNextCountdown {
+                        MacUpNext(episode: next, countdown: c, play: { controller.playNext() }, hide: { controller.dismissUpNext() })
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .padding(.trailing, 30)
+                .padding(.bottom, controlsVisible ? 120 : 40)
+            }
+            .animation(.spring(duration: 0.4), value: controller.activeSegment)
+            .animation(.spring(duration: 0.4), value: controller.upNextCountdown == nil)
+
+            if let error = controller.errorMessage {
+                VStack(spacing: 14) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.orange)
+                    Text("Can't Play This Title").font(.title3.bold())
+                    Text(error).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    HStack {
+                        Button("Close") { close() }
+                        Button("Try Again") { Task { await controller.start(at: controller.currentTime) } }
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }
+                .padding(28)
+                .frame(maxWidth: 440)
+                .cineraGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            }
+        }
+        .foregroundStyle(.white)
+        .ignoresSafeArea()
+        .frame(minWidth: 640, minHeight: 360)
+        .background(WindowAccessor { w in
+            window = w
+            guard onClose == nil else { return }   // inline: leave the main window alone
+            w.title = Fmt.title(request.item)
+            w.contentAspectRatio = NSSize(width: 16, height: 9)
+            w.isMovableByWindowBackground = true
+            w.backgroundColor = .black
+        })
+        .onContinuousHover { phase in
+            if case .active = phase { reveal() }
+        }
+        .focusedSceneValue(\.player, controller)
+        .task {
+            await controller.start(at: request.startAt)
+            reveal()
+        }
+        .onDisappear {
+            Task { await controller.stop() }
+        }
+        .onChange(of: controller.didFinish) { _, done in if done { close() } }
+        .onExitCommand { if onClose != nil { close() } }
+        .onChange(of: controller.item.id) { _, _ in if onClose == nil { window?.title = Fmt.title(controller.item) } }
+        .onChange(of: controller.isPlaying) { _, playing in if !playing { reveal() } }
+    }
+
+    private func close() {
+        if let onClose {
+            if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
+            NSCursor.unhide()
+            Task { await controller.stop() }
+            onClose()
+        } else {
+            window?.close()
+        }
+    }
+
+    private func reveal() {
+        if !controlsVisible { withAnimation(.easeOut(duration: 0.2)) { controlsVisible = true } }
+        NSCursor.unhide()
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, controller.isPlaying, !controller.isScrubbing else { return }
+            withAnimation(.easeInOut(duration: 0.4)) { controlsVisible = false }
+            NSCursor.setHiddenUntilMouseMoves(true)
+        }
+    }
+}
+
+// MARK: - Controls
+
+struct MacPlayerControls: View {
+    let controller: PlayerController
+    let pip: MacPiP
+    @Binding var fill: Bool
+    let toggleFullScreen: () -> Void
+    var close: (() -> Void)? = nil
+    @State private var showTools = false
+
+    var body: some View {
+        VStack {
+            HStack(spacing: 14) {
+                if let close {
+                    Button(action: close) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 15, weight: .bold))
+                            .frame(width: 34, height: 34)
+                            .cineraGlass(in: Circle(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Back (Esc)")
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Fmt.title(controller.item)).font(.title3.weight(.semibold))
+                    if controller.item.isEpisode {
+                        Text([controller.item.episodeCode, controller.item.name].compactMap { $0 }.joined(separator: " · "))
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 38)
+            .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom).allowsHitTesting(false))
+
+            Spacer()
+
+            VStack(spacing: 10) {
+                MacScrubber(controller: controller)
+                HStack(spacing: 18) {
+                    Button { controller.skipBackward() } label: { Image(systemName: "gobackward.\(PlaybackSettings.shared.skipBackSeconds)") }
+                        .help("Skip Back (←)")
+                    Button { controller.togglePlay() } label: {
+                        Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 24, weight: .bold))
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 30)
+                    }
+                    .help("Play/Pause (Space)")
+                    Button { controller.skipForward() } label: { Image(systemName: "goforward.\(PlaybackSettings.shared.skipForwardSeconds)") }
+                        .help("Skip Forward (→)")
+                    if controller.nextEpisode != nil {
+                        Button { controller.playNext() } label: { Image(systemName: "forward.end.fill") }.help("Next Episode")
+                    }
+                    Text("\(Fmt.clock(controller.currentTime)) / \(Fmt.clock(controller.duration))")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.8))
+                    Spacer()
+                    VolumeControl(controller: controller)
+                    Button { showTools.toggle() } label: {
+                        Image(systemName: controller.sleepTimer == .off ? "slider.horizontal.3" : "moon.zzz.fill")
+                    }
+                    .help("Adjustments & Playback Info")
+                    .popover(isPresented: $showTools, arrowEdge: .top) { MacPlayerTools(controller: controller) }
+                    tracksMenu
+                    qualityMenu
+                    if SharePlayManager.shared.isEligible && !controller.usesMPV {
+                        Button {
+                            if SharePlayManager.shared.session == nil { Task { await SharePlayManager.shared.share(controller.item) } }
+                            else { SharePlayManager.shared.leave() }
+                        } label: { Image(systemName: SharePlayManager.shared.session == nil ? "shareplay" : "shareplay.slash") }
+                        .help("Watch Together with SharePlay")
+                    }
+                    if pip.isPossible && !controller.usesMPV {
+                        Button { pip.toggle() } label: { Image(systemName: "pip.enter") }.help("Picture in Picture")
+                    }
+                    Button { withAnimation { fill.toggle() } } label: {
+                        Image(systemName: fill ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward")
+                    }
+                    .help(fill ? "Fit" : "Fill")
+                    Button(action: toggleFullScreen) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                        .help("Full Screen (double-click)")
+                }
+                .font(.system(size: 17, weight: .semibold))
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .cineraGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.horizontal, 24)
+            .padding(.bottom, 22)
+        }
+    }
+
+    private var tracksMenu: some View {
+        Menu {
+            if controller.audioTracks.count > 1 {
+                Section("Audio") {
+                    ForEach(controller.audioTracks) { t in
+                        Toggle(t.label, isOn: Binding(get: { t.index == controller.selectedAudioIndex }, set: { _ in controller.selectAudio(t.index) }))
+                    }
+                }
+            }
+            Section("Subtitles") {
+                Toggle("Off", isOn: Binding(get: { controller.selectedSubtitleIndex == nil }, set: { _ in controller.selectSubtitle(nil) }))
+                ForEach(controller.subtitleOptions) { s in
+                    Toggle(s.label + (s.isForced ? " (Forced)" : ""),
+                           isOn: Binding(get: { s.streamIndex == controller.selectedSubtitleIndex }, set: { _ in controller.selectSubtitle(s.streamIndex) }))
+                }
+            }
+        } label: {
+            Image(systemName: controller.selectedSubtitleIndex == nil ? "captions.bubble" : "captions.bubble.fill")
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Audio & Subtitles")
+    }
+
+    private var qualityMenu: some View {
+        Menu {
+            if controller.playMethod != .offline {
+                Section("Quality") {
+                    ForEach(Bitrate.allCases) { b in
+                        Toggle(b.label, isOn: Binding(get: { b == controller.streamBitrate }, set: { _ in controller.setBitrate(b) }))
+                    }
+                }
+            }
+            Section("Speed") {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
+                    Toggle(r == 1 ? "Normal" : "\(r.formatted())×",
+                           isOn: Binding(get: { controller.rate == Float(r) }, set: { _ in controller.rate = Float(r) }))
+                }
+            }
+            Section("Sleep Timer") {
+                ForEach(SleepTimer.choices, id: \.self) { t in
+                    Toggle(t.label, isOn: Binding(get: { controller.sleepTimer == t }, set: { _ in controller.sleepTimer = t }))
+                }
+            }
+        } label: { Image(systemName: "gearshape") }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Quality & Speed")
+    }
+}
+
+/// Sync offsets, Pro audio/picture tools and playback details.
+struct MacPlayerTools: View {
+    let controller: PlayerController
+    @State private var paywall = false
+
+    var body: some View {
+        @Bindable var c = controller
+        @Bindable var px = PlayerPreferences.shared
+        let pro = ProStore.shared.isPro
+        Form {
+            Section("Playback") {
+                info("Method", (controller.playMethod?.label ?? "—") + (controller.usesMPV ? " · mpv" : ""))
+                if let src = controller.mediaSource {
+                    info("Container", src.container?.uppercased() ?? "—")
+                    if let v = src.videoStream {
+                        info("Video", [v.codec?.uppercased(), v.width.flatMap { w in v.height.map { "\(w)×\($0)" } }, v.videoRangeType].compactMap { $0 }.joined(separator: " · "))
+                    }
+                    if let a = controller.audioTracks.first(where: { $0.index == controller.selectedAudioIndex }) { info("Audio", a.label) }
+                    if let br = src.bitrate { info("Bitrate", String(format: "%.1f Mbps", Double(br) / 1_000_000)) }
+                }
+                if let r = controller.sleepRemaining { info("Sleep", "Pausing in " + Fmt.clock(r)) }
+            }
+            Section("Sync") {
+                Stepper(value: $c.subtitleDelay, in: -10...10, step: 0.1) {
+                    info("Subtitle delay", String(format: "%+.1fs", controller.subtitleDelay))
+                }
+                if controller.usesMPV {
+                    Stepper(value: $c.audioDelay, in: -5...5, step: 0.05) {
+                        info("Audio delay", String(format: "%+.2fs", controller.audioDelay))
+                    }
+                }
+            }
+            Section {
+                Toggle("Dialogue boost", isOn: gate($px.dialogueBoost))
+                Toggle("Night mode", isOn: gate($px.nightMode))
+                slider("Brightness", gate($px.brightness))
+                slider("Contrast", gate($px.contrast))
+                slider("Saturation", gate($px.saturation))
+                slider("Gamma", gate($px.gamma))
+                Toggle("Reduce banding", isOn: gate($px.deband))
+                Toggle("High-quality scaling", isOn: gate($px.highQualityScaling))
+                if pro && px.pictureToolsOn { Button("Reset picture") { px.resetPicture(); controller.refreshTools() } }
+            } header: {
+                HStack { Text("Audio & Picture"); if !pro { ProBadge() } }
+            } footer: {
+                Text("These tools play through mpv.").foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 360, height: 560)
+        .sheet(isPresented: $paywall) { MacPaywall() }
+    }
+
+    private func info(_ k: String, _ v: String) -> some View {
+        LabeledContent(k) { Text(v).foregroundStyle(.secondary).textSelection(.enabled) }
+    }
+
+    private func slider(_ title: String, _ v: Binding<Double>) -> some View {
+        LabeledContent(title) {
+            Slider(value: v, in: -50...50, step: 1).frame(width: 160)
+            Text(String(Int(v.wrappedValue))).monospacedDigit().frame(width: 30, alignment: .trailing)
+        }
+    }
+
+    private func gate<T>(_ b: Binding<T>) -> Binding<T> {
+        Binding(get: { b.wrappedValue }, set: { v in
+            if ProStore.shared.isPro { b.wrappedValue = v; controller.refreshTools() } else { paywall = true }
+        })
+    }
+}
+
+struct VolumeControl: View {
+    let controller: PlayerController
+    @State private var volume: Float = 1
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button { controller.isMuted.toggle(); volume = controller.isMuted ? 0 : controller.volume } label: {
+                Image(systemName: controller.isMuted || volume == 0 ? "speaker.slash.fill" : volume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill")
+                    .frame(width: 24)
+            }
+            Slider(value: Binding(get: { Double(volume) }, set: { volume = Float($0); controller.volume = Float($0); controller.isMuted = false }), in: 0...1)
+                .frame(width: 90)
+                .controlSize(.small)
+        }
+        .onAppear { volume = controller.volume }
+    }
+}
+
+struct MacScrubber: View {
+    let controller: PlayerController
+    @State private var hoverX: CGFloat?
+    @State private var dragging = false
+    @State private var thumb: CGImage?
+
+    var body: some View {
+        GeometryReader { g in
+            let duration = max(controller.duration, 1)
+            let x = g.size.width * controller.currentTime / duration
+            let hoverTime = hoverX.map { min(max($0 / g.size.width, 0), 1) * duration }
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.2))
+                Capsule().fill(.white.opacity(0.3)).frame(width: max(g.size.width * min(controller.bufferedTime / duration, 1), 0))
+                Capsule().fill(Color.cineraAccent).frame(width: max(x, 0))
+                Circle().fill(.white).frame(width: hoverX != nil ? 14 : 0).offset(x: x - 7)
+            }
+            .frame(height: hoverX != nil ? 7 : 4)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let p): hoverX = p.x
+                case .ended: if !dragging { hoverX = nil }
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    dragging = true
+                    controller.isScrubbing = true
+                    hoverX = v.location.x
+                }
+                .onEnded { v in
+                    controller.seek(to: min(max(v.location.x / g.size.width, 0), 1) * duration)
+                    controller.isScrubbing = false
+                    dragging = false
+                })
+            .overlay(alignment: .bottomLeading) {
+                if let hx = hoverX, let t = hoverTime {
+                    VStack(spacing: 6) {
+                        if controller.trickplay != nil {
+                            ZStack {
+                                Color.black
+                                if let thumb { Image(decorative: thumb, scale: 1).resizable().aspectRatio(contentMode: .fill) }
+                            }
+                            .frame(width: 220, height: 124)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white.opacity(0.35)))
+                        }
+                        VStack(spacing: 0) {
+                            Text(Fmt.clock(t)).font(.callout.monospacedDigit().weight(.bold))
+                            if let ch = controller.chapter(at: t) { Text(ch).font(.caption2).lineLimit(1) }
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 3)
+                        .background(.black.opacity(0.7), in: Capsule())
+                    }
+                    .frame(width: 220)
+                    .offset(x: min(max(hx - 110, 0), g.size.width - 220), y: -24)
+                    .allowsHitTesting(false)
+                    .task(id: Int(t / 2)) { thumb = await controller.thumbnail(at: t) }
+                }
+            }
+        }
+        .frame(height: 16)
+        .animation(.easeOut(duration: 0.15), value: hoverX == nil)
+    }
+}
+
+struct MacUpNext: View {
+    let episode: BaseItem
+    let countdown: Int
+    let play: () -> Void
+    let hide: () -> Void
+    var body: some View {
+        HStack(spacing: 14) {
+            Button(action: play) {
+                ZStack {
+                    ArtworkImage(episode.episodeStillURL(width: 500), maxPixel: 500).frame(width: 190, height: 107)
+                    Color.black.opacity(0.3)
+                    Image(systemName: "play.fill").font(.title2)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(PressScaleStyle())
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Up Next in \(countdown)").font(.caption.weight(.bold)).foregroundStyle(Color.cineraAccent)
+                Text(episode.displayName).font(.headline).lineLimit(2)
+                Text(episode.episodeCode ?? "").font(.caption).foregroundStyle(.white.opacity(0.7))
+                Button("Hide", action: hide).buttonStyle(.link)
+            }
+            .frame(width: 180, alignment: .leading)
+        }
+        .padding(12)
+        .cineraGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+// MARK: - AppKit bridges
+
+@Observable
+final class MacPiP: NSObject, AVPictureInPictureControllerDelegate {
+    var controller: AVPictureInPictureController?
+    var isPossible = false
+    func toggle() {
+        guard let c = controller else { return }
+        c.isPictureInPictureActive ? c.stopPictureInPicture() : c.startPictureInPicture()
+    }
+}
+
+/// Layer-backed view hosting AVPlayerLayer (HDR/EDR handled by the layer).
+struct MacVideoSurface: NSViewRepresentable {
+    let player: AVPlayer
+    let fill: Bool
+    let pip: MacPiP
+
+    final class LayerView: NSView {
+        let playerLayer = AVPlayerLayer()
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer = CALayer()
+            layer?.backgroundColor = NSColor.black.cgColor
+            layer?.addSublayer(playerLayer)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            playerLayer.frame = bounds
+            CATransaction.commit()
+        }
+    }
+
+    func makeNSView(context: Context) -> LayerView {
+        let v = LayerView()
+        v.playerLayer.player = player
+        v.playerLayer.videoGravity = .resizeAspect
+        if AVPictureInPictureController.isPictureInPictureSupported(),
+           let c = AVPictureInPictureController(playerLayer: v.playerLayer) {
+            c.delegate = pip
+            pip.controller = c
+            pip.isPossible = true
+        }
+        return v
+    }
+
+    func updateNSView(_ v: LayerView, context: Context) {
+        v.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+    }
+}
+
+/// Hosts mpv's Metal layer.
+struct MacMPVSurface: NSViewRepresentable {
+    let engine: MPVEngine
+
+    final class HostView: NSView {
+        var engine: MPVEngine? {
+            didSet {
+                oldValue?.layer.removeFromSuperlayer()
+                if let engine { layer?.addSublayer(engine.layer); needsLayout = true }
+            }
+        }
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer = CALayer()
+            layer?.backgroundColor = NSColor.black.cgColor
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func layout() {
+            super.layout()
+            engine?.layer.fit(to: bounds, scale: window?.backingScaleFactor ?? 2)
+        }
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            needsLayout = true
+        }
+    }
+
+    func makeNSView(context: Context) -> HostView {
+        let v = HostView()
+        v.engine = engine
+        return v
+    }
+
+    func updateNSView(_ v: HostView, context: Context) {
+        if v.engine !== engine { v.engine = engine }
+    }
+}
+
+/// Hands back the hosting NSWindow once the view is in one.
+struct WindowAccessor: NSViewRepresentable {
+    let configure: (NSWindow) -> Void
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        DispatchQueue.main.async { if let w = v.window { configure(w) } }
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}

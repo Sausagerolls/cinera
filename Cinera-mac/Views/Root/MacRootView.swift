@@ -1,0 +1,296 @@
+import SwiftUI
+import CoreSpotlight
+import CineraCore
+
+struct MacRootView: View {
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("mac.separatePlayerWindow") private var separateWindow = false
+    @State private var inline: PlayRequest?
+
+    var body: some View {
+        Group {
+            if Session.shared.isAuthenticated {
+                ZStack {
+                    MainWindow()
+                    if let req = inline {
+                        MacPlayerWindow(request: req) {
+                            withAnimation(.easeInOut(duration: 0.25)) { inline = nil }
+                        }
+                        .id(req.nonce)
+                        .transition(.opacity)
+                        .zIndex(1)
+                    }
+                }
+                .toolbar(inline == nil ? .automatic : .hidden, for: .windowToolbar)
+            } else {
+                MacConnectView()
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: Session.shared.isAuthenticated)
+        .tint(Theme.shared.accent)   // read here so accent changes redraw live
+        .environment(\.play, PlayAction { item, start in open(PlayRequest(item: item, startAt: start)) })
+        .onOpenURL { DeepLink.shared.handle(url: $0) }
+        .onContinueUserActivity(CSSearchableItemActionType) { DeepLink.shared.handle(activity: $0) }
+        .onChange(of: DeepLink.shared.pendingPlay) { _, item in
+            guard let item else { return }
+            DeepLink.shared.pendingPlay = nil
+            open(PlayRequest(item: item, startAt: nil))
+        }
+        .task {
+            CloudSettings.shared.start()
+            SharePlayManager.shared.start()
+        }
+    }
+}
+
+extension MacRootView {
+    /// Plays in the main window by default; a separate window when the user
+    /// has chosen that in Settings.
+    fileprivate func open(_ req: PlayRequest) {
+        if separateWindow {
+            openWindow(id: "player", value: req)
+        } else {
+            withAnimation(.easeInOut(duration: 0.25)) { inline = req }
+        }
+    }
+}
+
+/// One sidebar entry, highlighted in the theme accent when selected.
+struct SidebarRow: View {
+    let title: String
+    let icon: String
+    let item: SidebarItem
+    @Binding var selection: SidebarItem?
+    var shortcut: KeyEquivalent?
+    var badge = 0
+    @State private var hover = false
+
+    init(_ title: String, _ icon: String, _ item: SidebarItem, _ selection: Binding<SidebarItem?>,
+         shortcut: KeyEquivalent? = nil, badge: Int = 0) {
+        self.title = title; self.icon = icon; self.item = item
+        self._selection = selection; self.shortcut = shortcut; self.badge = badge
+    }
+
+    private var selected: Bool { selection == item }
+
+    var body: some View {
+        let theme = Theme.shared
+        Button { selection = item } label: {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 20)
+                    .foregroundStyle(selected ? theme.onAccent : Color.cineraAccent)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 4)
+                if badge > 0 {
+                    Text("\(badge)")
+                        .font(.caption2.weight(.bold)).monospacedDigit()
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(selected ? theme.onAccent.opacity(0.2) : Color.cineraAccent.opacity(0.25), in: Capsule())
+                }
+            }
+            .font(.system(size: 13, weight: selected ? .semibold : .regular))
+            .foregroundStyle(selected ? theme.onAccent : .primary)
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(selected ? theme.accent : (hover ? Color.white.opacity(0.07) : .clear))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.15), value: selected)
+        .animation(.easeOut(duration: 0.1), value: hover)
+        .modifier(OptionalShortcut(key: shortcut))
+    }
+}
+
+private struct OptionalShortcut: ViewModifier {
+    let key: KeyEquivalent?
+    func body(content: Content) -> some View {
+        if let key { content.keyboardShortcut(key, modifiers: .command) } else { content }
+    }
+}
+
+enum SidebarItem: Hashable {
+    case home, films, shows, collections, watchlist, downloads, stats, search
+    case library(String)
+}
+
+struct MainWindow: View {
+    @State private var selection: SidebarItem? = .home
+    @State private var path = NavigationPath()
+    @State private var query = ""
+    private var library: LibraryStore { LibraryStore.shared }
+
+    var body: some View {
+        NavigationSplitView {
+            // Custom sidebar: the system list highlight always uses the
+            // asset-catalog accent, so selection is drawn here in the
+            // user's chosen accent colour instead.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    SidebarRow("Home", "house", .home, $selection, shortcut: "1")
+                    SidebarRow("Films", "film", .films, $selection, shortcut: "2")
+                    SidebarRow("TV Shows", "tv", .shows, $selection, shortcut: "3")
+                    SidebarRow("Collections", "square.stack", .collections, $selection, shortcut: "4")
+                    SidebarRow("Watchlist", "bookmark", .watchlist, $selection, shortcut: "5")
+                    SidebarRow("Downloads", "arrow.down.circle", .downloads, $selection, shortcut: "6",
+                               badge: DownloadManager.shared.activeDownloads.count)
+                    SidebarRow("Stats", "chart.bar.xaxis", .stats, $selection, shortcut: "7")
+                    if !library.visibleLibraries.isEmpty && !Connectivity.shared.isOffline {
+                        Text("Libraries")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.top, 14)
+                            .padding(.bottom, 4)
+                        ForEach(library.visibleLibraries) { lib in
+                            SidebarRow(lib.displayName, lib.libraryKind.icon, .library(lib.id), $selection)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            }
+            .scrollIndicators(.never)
+            .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
+            .safeAreaInset(edge: .bottom) { SidebarFooter() }
+        } detail: {
+            NavigationStack(path: $path) {
+                content
+                    .navigationDestination(for: BaseItem.self) { item in
+                        MacItemDetail(item: item).background(CineraBackground())
+                    }
+                    .navigationDestination(for: MacLibraryLink.self) { link in
+                        MacLibraryView(title: link.title, libraries: link.libraries, types: link.types)
+                            .background(CineraBackground())
+                    }
+            }
+            .background(CineraBackground())
+        }
+        .searchable(text: $query, placement: .sidebar, prompt: "Search")
+        .searchSuggestions {
+            if query.isEmpty {
+                ForEach(SearchHistory.items, id: \.self) { Label($0, systemImage: "clock.arrow.circlepath").searchCompletion($0) }
+            }
+        }
+        .onChange(of: query) { _, q in
+            if !q.isEmpty { selection = .search }
+            else if selection == .search { selection = .home }
+        }
+        .onChange(of: selection) { _, _ in path = NavigationPath() }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if Connectivity.shared.isOffline {
+                HStack(spacing: 8) {
+                    Image(systemName: "wifi.slash")
+                    Text(Connectivity.shared.offlineMode ? "Offline Mode — showing downloads" : "Offline — showing downloads")
+                    Spacer()
+                    if Connectivity.shared.offlineMode {
+                        Button("Go Online") { Connectivity.shared.offlineMode = false }.buttonStyle(.link)
+                    } else {
+                        Button("Retry") { Connectivity.shared.recheck() }.buttonStyle(.link)
+                    }
+                }
+                .font(.callout.weight(.medium))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(Color.orange.opacity(0.9))
+                .foregroundStyle(.black)
+            }
+        }
+        .onChange(of: DeepLink.shared.pendingOpen) { _, item in
+            guard let item else { return }
+            DeepLink.shared.pendingOpen = nil
+            selection = .home
+            DispatchQueue.main.async { path.append(item) }
+        }
+        .onChange(of: Session.shared.current?.id) { _, _ in
+            selection = .home
+            path = NavigationPath()
+            Task {
+                await library.loadLibraries()
+                await library.loadHome(force: true)
+            }
+        }
+        .task {
+            await Session.shared.refreshProfile()
+            await library.loadLibraries()
+            HomeLayout.shared.syncLibraries(library.libraries)
+            await DownloadManager.shared.applyRules()
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch selection ?? .home {
+        case .home:
+            MacHomeView()
+        case .films:
+            MacLibraryView(title: "Films", libraries: library.movieLibraries, types: [.movie])
+                .id("films" + library.movieLibraries.map(\.id).joined())
+        case .shows:
+            MacLibraryView(title: "TV Shows", libraries: library.showLibraries, types: [.series])
+                .id("shows" + library.showLibraries.map(\.id).joined())
+        case .collections:
+            MacLibraryView(title: "Collections", libraries: [], types: [.boxSet])
+        case .watchlist:
+            MacWatchlistView()
+        case .downloads:
+            MacDownloadsView()
+        case .stats:
+            MacStatsView()
+        case .search:
+            MacSearchView(query: query)
+        case .library(let id):
+            if let lib = library.libraries.first(where: { $0.id == id }) {
+                MacLibraryView(title: lib.displayName, libraries: [lib], types: lib.libraryKind.itemTypes)
+                    .id(id)
+            }
+        }
+    }
+}
+
+struct MacLibraryLink: Hashable {
+    let title: String
+    let libraries: [BaseItem]
+    let types: [ItemKind]
+}
+
+private struct SidebarFooter: View {
+    @Environment(\.openSettings) private var openSettings
+    var body: some View {
+        let s = Session.shared
+        HStack(spacing: 10) {
+            Menu {
+                ForEach(s.accounts) { a in
+                    Button { s.switchTo(a) } label: {
+                        if a.id == s.current?.id { Label("\(a.userName) — \(a.displayServer)", systemImage: "checkmark") }
+                        else { Text("\(a.userName) — \(a.displayServer)") }
+                    }
+                }
+                Divider()
+                Button("Manage Accounts…") { openSettings() }
+            } label: {
+                HStack(spacing: 10) {
+                    UserAvatar(s.current, size: 28)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(s.userName ?? "").font(.callout.weight(.semibold)).lineLimit(1)
+                        Text(s.serverName ?? s.serverURL?.host ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(s.accounts.count > 1 ? .visible : .hidden)
+            Spacer()
+            Button { openSettings() } label: { Image(systemName: "gearshape") }
+                .buttonStyle(.borderless)
+                .help("Settings")
+        }
+        .padding(12)
+    }
+}

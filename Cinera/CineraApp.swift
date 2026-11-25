@@ -1,0 +1,127 @@
+import SwiftUI
+import BackgroundTasks
+import CineraCore
+
+@main
+struct CineraApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var presenter = PlayerPresenter()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(presenter)
+                .tint(Color.cineraAccent)
+                .preferredColorScheme(.dark)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { AppDelegate.scheduleSmartSync() }
+            if phase == .active {
+                Connectivity.shared.recheck()
+                Task {
+                    await OfflineProgressQueue.shared.flush()
+                    await DownloadManager.shared.applyRules()
+                }
+            }
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// Interface orientations currently allowed. The player switches this to
+    /// landscape on iPhone; the rest of the app is portrait there.
+    nonisolated(unsafe) static var orientationLock: UIInterfaceOrientationMask = .allButUpsideDown
+
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        Self.orientationLock
+    }
+
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        MainActor.assumeIsolated {
+            DownloadManager.shared.backgroundCompletionHandler = completionHandler
+        }
+    }
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        if UIDevice.current.userInterfaceIdiom == .phone { Self.orientationLock = .portrait }
+        _ = MainActor.assumeIsolated { DownloadManager.shared }   // reattach background downloads
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.smartSyncTask, using: nil) { task in
+            Self.scheduleSmartSync()
+            let work = Task { @MainActor in
+                await DownloadManager.shared.applyRules()
+                task.setTaskCompleted(success: true)
+            }
+            task.expirationHandler = { work.cancel() }
+        }
+        return true
+    }
+
+    static let smartSyncTask = "com.giantmushroom.cinera.smartsync"
+
+    /// Lets iOS run Smart Sync overnight while plugged in.
+    static func scheduleSmartSync() {
+        let req = BGProcessingTaskRequest(identifier: smartSyncTask)
+        req.requiresNetworkConnectivity = true
+        req.requiresExternalPower = MainActor.assumeIsolated { DownloadManager.shared.syncOnlyWhenCharging }
+        req.earliestBeginDate = Date().addingTimeInterval(60 * 60)
+        try? BGTaskScheduler.shared.submit(req)
+    }
+
+    @MainActor
+    static func setOrientation(_ mask: UIInterfaceOrientationMask) {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        orientationLock = mask
+        for scene in UIApplication.shared.connectedScenes {
+            guard let ws = scene as? UIWindowScene else { continue }
+            ws.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+            ws.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+    }
+}
+
+/// Opens the full-screen player from anywhere.
+@MainActor
+@Observable
+final class PlayerPresenter {
+    struct Request: Identifiable {
+        let id = UUID()
+        let item: BaseItem
+        let startAt: TimeInterval?
+    }
+
+    var request: Request?
+
+    func play(_ item: BaseItem, from start: TimeInterval? = nil) {
+        request = Request(item: item, startAt: start)
+    }
+}
+
+/// Namespace for zoom navigation transitions, shared by a tab's stack.
+private struct ZoomNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+extension EnvironmentValues {
+    var zoomNamespace: Namespace.ID? {
+        get { self[ZoomNamespaceKey.self] }
+        set { self[ZoomNamespaceKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Marks a card as the source of a zoom transition.
+    @ViewBuilder
+    func zoomSource(_ id: String, _ ns: Namespace.ID?) -> some View {
+        if let ns { self.matchedTransitionSource(id: id, in: ns) } else { self }
+    }
+
+    /// Zooms the destination out of its source card.
+    @ViewBuilder
+    func zoomDestination(_ id: String, _ ns: Namespace.ID?) -> some View {
+        if let ns { self.navigationTransition(.zoom(sourceID: id, in: ns)) } else { self }
+    }
+}

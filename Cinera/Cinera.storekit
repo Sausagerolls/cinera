@@ -1,0 +1,32 @@
+{
+  "identifier" : "CINERA-IAP-CONFIG",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    {
+      "displayPrice" : "4.99",
+      "familyShareable" : true,
+      "internalID" : "00000000-0000-0000-0000-00000000C001",
+      "localizations" : [
+        {
+          "description" : "Smart Sync, hidden libraries, accent colours and every future Pro feature. One-time purchase.",
+          "displayName" : "Cinera Pro",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "com.giantmushroom.cinera.pro",
+      "referenceName" : "Cinera Pro",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_applicationInternalID" : "0",
+    "_developerTeamID" : "J4UJD4Z33J",
+    "_disableDialogs" : false,
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_GB",
+    "_storefront" : "GBR",
+    "_storeKitErrors" : []
+  },
+  "subscriptionGroups" : [],
+  "version" : { "major" : 4, "minor" : 0 }
+}

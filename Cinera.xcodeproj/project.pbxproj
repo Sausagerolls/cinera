@@ -1,0 +1,805 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		038AB75FB6C1D6CBBA7B7B78 /* MacDownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB2E8DA6197D7076DCD9884C /* MacDownloadsView.swift */; };
+		0A2B158B217182E5179BE788 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB0697CD1B740D6EFAB8C33 /* LibraryView.swift */; };
+		0AE70675101F538668B73D63 /* DownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ABF05822F7D7C1FFCD5B1FD /* DownloadsView.swift */; };
+		136D0C6E7083634F35CFEA47 /* MacSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE425E0AAABCD553E659BFA5 /* MacSettingsView.swift */; };
+		13A85D3FE31BA125A01B3D1B /* CineraIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9470055D6561D54B270B8A00 /* CineraIntents.swift */; };
+		176250D03FBC9B68EC7EEB66 /* ConnectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1863E0442A749D81D16F27F2 /* ConnectView.swift */; };
+		2FC576CF7709145959E96144 /* MacPaywall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BA6631A02BFA3FBB04154A /* MacPaywall.swift */; };
+		326A35F502C17F01DFDFA87E /* ItemDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B53D48722A3F5A320DC2AEF2 /* ItemDetailView.swift */; };
+		3B998BD2FB9B3A31555DCE80 /* MacLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1BE6B52ED57EAE1819144DE /* MacLibraryView.swift */; };
+		477D5299C221ECE46BB880CE /* TitleDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0718F520C185CEC1ACA709B4 /* TitleDetailView.swift */; };
+		4A6F06B4A4334C83C329C9B1 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DA80893350458B9D52B8BCC /* SearchView.swift */; };
+		596533430DB373D4CF40AC7D /* SeriesDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9160E6EF7CFA93C3C64E7367 /* SeriesDetailView.swift */; };
+		5C3E527193881B34A0F44402 /* CineraMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B504E9A2AAF36E930AACE75 /* CineraMacApp.swift */; };
+		5E6FA9C59C2A45265D01D825 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45A0E298A50C719C8C85383E /* SettingsView.swift */; };
+		690ABD13E5EE1B0959E54DBB /* ItemMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFDE85117D3988DF74FADF42 /* ItemMenu.swift */; };
+		7DBCEE5FD5B97F537AB1984A /* CineraApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A1886F059988FE876298ABC /* CineraApp.swift */; };
+		82AEB6827E6D94BE2C153121 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B44CE2EFE8E4EB73618C519C /* PrivacyInfo.xcprivacy */; };
+		83713F05AB7006ED29B3E1AA /* CineraIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9470055D6561D54B270B8A00 /* CineraIntents.swift */; };
+		8F26EBA3D09983A758BEA4B5 /* MacRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECA7A6AAFC2387C32546A5F5 /* MacRootView.swift */; };
+		93B26614F896B7471AEBBA2C /* CineraCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7C5610633407448EACE1DA10 /* CineraCore */; };
+		97BBB24BA81E88D297DF18DA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C95723370221946991A73764 /* Assets.xcassets */; };
+		97DF4BC9A4355C32EBC5223E /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A51C0569E64D9E9040D92C /* HomeView.swift */; };
+		99BB5B7F8CFEB8A41C698017 /* PlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CD68645F48E0668BBE5172C /* PlayerScreen.swift */; };
+		ABE37269BA1F8086CD0FA7A3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B44CE2EFE8E4EB73618C519C /* PrivacyInfo.xcprivacy */; };
+		AD7D16A2939A5961D5FF730D /* SyncSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF7D742233324509B6A9A043 /* SyncSheet.swift */; };
+		ADC8D6C802717D51068E0ADD /* StatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FCD80434B3F245F35B3E4FA /* StatsView.swift */; };
+		B4721C3BB530A565FF094D1C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0B869992538CF62E164540F3 /* Assets.xcassets */; };
+		B670865D76AC7F81EDEA3308 /* MacHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D18DFAABAF207185E17AF334 /* MacHomeView.swift */; };
+		B9F0EFB7BAD0859A0047553F /* PlayerControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C57A23AE22F9C305839B925 /* PlayerControls.swift */; };
+		C2BB07AF0A78C9E72120FEF6 /* CineraCore in Frameworks */ = {isa = PBXBuildFile; productRef = 9A696193C25C09ED50580F7C /* CineraCore */; };
+		CE6071E9E58B50DB6F832B0B /* HomeEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C288F782EA5B7280795DD0F /* HomeEditView.swift */; };
+		D2A92AC1515A6916340C1E1D /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A574120D25FBEB628459DE8 /* PaywallView.swift */; };
+		D698F582BF97EE44A443538B /* MacDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB0C827C84CA4BF08746E1BE /* MacDetailViews.swift */; };
+		E46615F6873B168E44BADEB8 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84E9D65CECF5D4D37765C33A /* RootView.swift */; };
+		EA51B5BE80C6CDA0C6771941 /* MacConnectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8485EDCEB083683EEA76287 /* MacConnectView.swift */; };
+		FB457C27FD565888275F7102 /* MacStatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 664A33E074BCE36DA82576F1 /* MacStatsView.swift */; };
+		FF872DC0409D1E616AE388BB /* MacPlayerWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31D2DCB4414433B07F050B1F /* MacPlayerWindow.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		069DF25E370BC92969D3B7C9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		0718F520C185CEC1ACA709B4 /* TitleDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitleDetailView.swift; sourceTree = "<group>"; };
+		0B869992538CF62E164540F3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		0C288F782EA5B7280795DD0F /* HomeEditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeEditView.swift; sourceTree = "<group>"; };
+		11BA6631A02BFA3FBB04154A /* MacPaywall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPaywall.swift; sourceTree = "<group>"; };
+		1863E0442A749D81D16F27F2 /* ConnectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectView.swift; sourceTree = "<group>"; };
+		2A574120D25FBEB628459DE8 /* PaywallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallView.swift; sourceTree = "<group>"; };
+		2ABF05822F7D7C1FFCD5B1FD /* DownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsView.swift; sourceTree = "<group>"; };
+		2B504E9A2AAF36E930AACE75 /* CineraMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CineraMacApp.swift; sourceTree = "<group>"; };
+		2C57A23AE22F9C305839B925 /* PlayerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerControls.swift; sourceTree = "<group>"; };
+		2DA80893350458B9D52B8BCC /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
+		31D2DCB4414433B07F050B1F /* MacPlayerWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPlayerWindow.swift; sourceTree = "<group>"; };
+		39DAD1A823EB276E1B83553D /* CineraCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CineraCore; path = CineraCore; sourceTree = SOURCE_ROOT; };
+		44B31AB7D0FBE66486277532 /* Cinera-mac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Cinera-mac.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		45A0E298A50C719C8C85383E /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		664A33E074BCE36DA82576F1 /* MacStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStatsView.swift; sourceTree = "<group>"; };
+		69C577FD4E648B1238001DCD /* Cinera.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Cinera.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		69F6CD15EA0C1535221CE2D5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		6A1886F059988FE876298ABC /* CineraApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CineraApp.swift; sourceTree = "<group>"; };
+		6CD68645F48E0668BBE5172C /* PlayerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerScreen.swift; sourceTree = "<group>"; };
+		84E9D65CECF5D4D37765C33A /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		878BD92062A0CA807E340425 /* Cinera.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Cinera.entitlements; sourceTree = "<group>"; };
+		9160E6EF7CFA93C3C64E7367 /* SeriesDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeriesDetailView.swift; sourceTree = "<group>"; };
+		9470055D6561D54B270B8A00 /* CineraIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CineraIntents.swift; sourceTree = "<group>"; };
+		9FCD80434B3F245F35B3E4FA /* StatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsView.swift; sourceTree = "<group>"; };
+		A25669C9B401D75337DC75E7 /* Cinera-mac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Cinera-mac.entitlements"; sourceTree = "<group>"; };
+		A2A51C0569E64D9E9040D92C /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		AF7D742233324509B6A9A043 /* SyncSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncSheet.swift; sourceTree = "<group>"; };
+		B1BE6B52ED57EAE1819144DE /* MacLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryView.swift; sourceTree = "<group>"; };
+		B44CE2EFE8E4EB73618C519C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		B53D48722A3F5A320DC2AEF2 /* ItemDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemDetailView.swift; sourceTree = "<group>"; };
+		BBB0697CD1B740D6EFAB8C33 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		C95723370221946991A73764 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		D18DFAABAF207185E17AF334 /* MacHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHomeView.swift; sourceTree = "<group>"; };
+		DB0C827C84CA4BF08746E1BE /* MacDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDetailViews.swift; sourceTree = "<group>"; };
+		DB2E8DA6197D7076DCD9884C /* MacDownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDownloadsView.swift; sourceTree = "<group>"; };
+		E8485EDCEB083683EEA76287 /* MacConnectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacConnectView.swift; sourceTree = "<group>"; };
+		ECA7A6AAFC2387C32546A5F5 /* MacRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRootView.swift; sourceTree = "<group>"; };
+		F126B8CDF835BA3301F5FF06 /* Cinera.storekit */ = {isa = PBXFileReference; path = Cinera.storekit; sourceTree = "<group>"; };
+		FE425E0AAABCD553E659BFA5 /* MacSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSettingsView.swift; sourceTree = "<group>"; };
+		FFDE85117D3988DF74FADF42 /* ItemMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemMenu.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		20DB3B4609CB63EB25DC99DB /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C2BB07AF0A78C9E72120FEF6 /* CineraCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E33007F327D6160D6712E48A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				93B26614F896B7471AEBBA2C /* CineraCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		04342F5996D96CE3DE19854F /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				EB3AC02C51FD6D4C3D7F2E99 /* Auth */,
+				701479BED91CAC6EE0511BE2 /* Detail */,
+				B3D5A06AA98962684D8AF0B7 /* Downloads */,
+				EB8634037814B047394F4564 /* Home */,
+				9A6806722AB41D368303DC5A /* Library */,
+				2E8E9887C12862C18B1A81AE /* Player */,
+				35507FDD2CB6EE850462E7DA /* Pro */,
+				E74A93F0F2A69D14DCF3F25B /* Root */,
+				50BEE5A07A85DAE1B2A31A82 /* Search */,
+				E670701FC852EF73B26CD801 /* Settings */,
+				A7CD6F8E94EE75B6B6126E32 /* Stats */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		1B4DA8A3A51187B78541B077 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				FE425E0AAABCD553E659BFA5 /* MacSettingsView.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+		2E8E9887C12862C18B1A81AE /* Player */ = {
+			isa = PBXGroup;
+			children = (
+				2C57A23AE22F9C305839B925 /* PlayerControls.swift */,
+				6CD68645F48E0668BBE5172C /* PlayerScreen.swift */,
+			);
+			path = Player;
+			sourceTree = "<group>";
+		};
+		35507FDD2CB6EE850462E7DA /* Pro */ = {
+			isa = PBXGroup;
+			children = (
+				2A574120D25FBEB628459DE8 /* PaywallView.swift */,
+			);
+			path = Pro;
+			sourceTree = "<group>";
+		};
+		49648DCBC61DEE250A9D2404 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				39DAD1A823EB276E1B83553D /* CineraCore */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		4B93C85114191B6C17750396 /* Root */ = {
+			isa = PBXGroup;
+			children = (
+				ECA7A6AAFC2387C32546A5F5 /* MacRootView.swift */,
+			);
+			path = Root;
+			sourceTree = "<group>";
+		};
+		50BEE5A07A85DAE1B2A31A82 /* Search */ = {
+			isa = PBXGroup;
+			children = (
+				2DA80893350458B9D52B8BCC /* SearchView.swift */,
+			);
+			path = Search;
+			sourceTree = "<group>";
+		};
+		530571D59D8FA013981A249C /* Downloads */ = {
+			isa = PBXGroup;
+			children = (
+				DB2E8DA6197D7076DCD9884C /* MacDownloadsView.swift */,
+			);
+			path = Downloads;
+			sourceTree = "<group>";
+		};
+		62675EE8F1E39FA18A071880 /* Pro */ = {
+			isa = PBXGroup;
+			children = (
+				11BA6631A02BFA3FBB04154A /* MacPaywall.swift */,
+			);
+			path = Pro;
+			sourceTree = "<group>";
+		};
+		701479BED91CAC6EE0511BE2 /* Detail */ = {
+			isa = PBXGroup;
+			children = (
+				B53D48722A3F5A320DC2AEF2 /* ItemDetailView.swift */,
+				FFDE85117D3988DF74FADF42 /* ItemMenu.swift */,
+				9160E6EF7CFA93C3C64E7367 /* SeriesDetailView.swift */,
+				AF7D742233324509B6A9A043 /* SyncSheet.swift */,
+				0718F520C185CEC1ACA709B4 /* TitleDetailView.swift */,
+			);
+			path = Detail;
+			sourceTree = "<group>";
+		};
+		7A332A852058B7566A98AC64 /* Cinera-mac */ = {
+			isa = PBXGroup;
+			children = (
+				8F22CFCFC2BB16CC35BE6155 /* Views */,
+				C95723370221946991A73764 /* Assets.xcassets */,
+				A25669C9B401D75337DC75E7 /* Cinera-mac.entitlements */,
+				2B504E9A2AAF36E930AACE75 /* CineraMacApp.swift */,
+				069DF25E370BC92969D3B7C9 /* Info.plist */,
+			);
+			path = "Cinera-mac";
+			sourceTree = "<group>";
+		};
+		872EF9F707CD0047B074BA4E /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				9470055D6561D54B270B8A00 /* CineraIntents.swift */,
+				B44CE2EFE8E4EB73618C519C /* PrivacyInfo.xcprivacy */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		8DAEF02CA07133D4D16D4791 /* Cinera */ = {
+			isa = PBXGroup;
+			children = (
+				04342F5996D96CE3DE19854F /* Views */,
+				0B869992538CF62E164540F3 /* Assets.xcassets */,
+				878BD92062A0CA807E340425 /* Cinera.entitlements */,
+				F126B8CDF835BA3301F5FF06 /* Cinera.storekit */,
+				6A1886F059988FE876298ABC /* CineraApp.swift */,
+				69F6CD15EA0C1535221CE2D5 /* Info.plist */,
+			);
+			path = Cinera;
+			sourceTree = "<group>";
+		};
+		8F22CFCFC2BB16CC35BE6155 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				95CABB8A49F59A48C86AD6B5 /* Auth */,
+				D035ADEA7DE2067ECB2422D9 /* Detail */,
+				530571D59D8FA013981A249C /* Downloads */,
+				F9A9EDE7D716CDB88CACE296 /* Home */,
+				B3D4AEF742230326F3E8ACF7 /* Library */,
+				CB6982E7352F960D4018E0ED /* Player */,
+				62675EE8F1E39FA18A071880 /* Pro */,
+				4B93C85114191B6C17750396 /* Root */,
+				1B4DA8A3A51187B78541B077 /* Settings */,
+				9BF2B0F6A8AAF5719FFF25BD /* Stats */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		95CABB8A49F59A48C86AD6B5 /* Auth */ = {
+			isa = PBXGroup;
+			children = (
+				E8485EDCEB083683EEA76287 /* MacConnectView.swift */,
+			);
+			path = Auth;
+			sourceTree = "<group>";
+		};
+		9A6806722AB41D368303DC5A /* Library */ = {
+			isa = PBXGroup;
+			children = (
+				BBB0697CD1B740D6EFAB8C33 /* LibraryView.swift */,
+			);
+			path = Library;
+			sourceTree = "<group>";
+		};
+		9BF2B0F6A8AAF5719FFF25BD /* Stats */ = {
+			isa = PBXGroup;
+			children = (
+				664A33E074BCE36DA82576F1 /* MacStatsView.swift */,
+			);
+			path = Stats;
+			sourceTree = "<group>";
+		};
+		A7CD6F8E94EE75B6B6126E32 /* Stats */ = {
+			isa = PBXGroup;
+			children = (
+				9FCD80434B3F245F35B3E4FA /* StatsView.swift */,
+			);
+			path = Stats;
+			sourceTree = "<group>";
+		};
+		B3D4AEF742230326F3E8ACF7 /* Library */ = {
+			isa = PBXGroup;
+			children = (
+				B1BE6B52ED57EAE1819144DE /* MacLibraryView.swift */,
+			);
+			path = Library;
+			sourceTree = "<group>";
+		};
+		B3D5A06AA98962684D8AF0B7 /* Downloads */ = {
+			isa = PBXGroup;
+			children = (
+				2ABF05822F7D7C1FFCD5B1FD /* DownloadsView.swift */,
+			);
+			path = Downloads;
+			sourceTree = "<group>";
+		};
+		B9994F7B630F8EFD2A45D099 = {
+			isa = PBXGroup;
+			children = (
+				8DAEF02CA07133D4D16D4791 /* Cinera */,
+				7A332A852058B7566A98AC64 /* Cinera-mac */,
+				49648DCBC61DEE250A9D2404 /* Packages */,
+				872EF9F707CD0047B074BA4E /* Shared */,
+				C14B55195A5EA2F046996F1E /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C14B55195A5EA2F046996F1E /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				44B31AB7D0FBE66486277532 /* Cinera-mac.app */,
+				69C577FD4E648B1238001DCD /* Cinera.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		CB6982E7352F960D4018E0ED /* Player */ = {
+			isa = PBXGroup;
+			children = (
+				31D2DCB4414433B07F050B1F /* MacPlayerWindow.swift */,
+			);
+			path = Player;
+			sourceTree = "<group>";
+		};
+		D035ADEA7DE2067ECB2422D9 /* Detail */ = {
+			isa = PBXGroup;
+			children = (
+				DB0C827C84CA4BF08746E1BE /* MacDetailViews.swift */,
+			);
+			path = Detail;
+			sourceTree = "<group>";
+		};
+		E670701FC852EF73B26CD801 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				45A0E298A50C719C8C85383E /* SettingsView.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+		E74A93F0F2A69D14DCF3F25B /* Root */ = {
+			isa = PBXGroup;
+			children = (
+				84E9D65CECF5D4D37765C33A /* RootView.swift */,
+			);
+			path = Root;
+			sourceTree = "<group>";
+		};
+		EB3AC02C51FD6D4C3D7F2E99 /* Auth */ = {
+			isa = PBXGroup;
+			children = (
+				1863E0442A749D81D16F27F2 /* ConnectView.swift */,
+			);
+			path = Auth;
+			sourceTree = "<group>";
+		};
+		EB8634037814B047394F4564 /* Home */ = {
+			isa = PBXGroup;
+			children = (
+				0C288F782EA5B7280795DD0F /* HomeEditView.swift */,
+				A2A51C0569E64D9E9040D92C /* HomeView.swift */,
+			);
+			path = Home;
+			sourceTree = "<group>";
+		};
+		F9A9EDE7D716CDB88CACE296 /* Home */ = {
+			isa = PBXGroup;
+			children = (
+				D18DFAABAF207185E17AF334 /* MacHomeView.swift */,
+			);
+			path = Home;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		17D728217D8D2DD70FD45B8E /* Cinera-mac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F64E450DE950A3711C5EF020 /* Build configuration list for PBXNativeTarget "Cinera-mac" */;
+			buildPhases = (
+				2B95D13B135458AF1676A481 /* Sources */,
+				DBB4E876638C164C66A50653 /* Resources */,
+				E33007F327D6160D6712E48A /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "Cinera-mac";
+			packageProductDependencies = (
+				7C5610633407448EACE1DA10 /* CineraCore */,
+			);
+			productName = "Cinera-mac";
+			productReference = 44B31AB7D0FBE66486277532 /* Cinera-mac.app */;
+			productType = "com.apple.product-type.application";
+		};
+		F2B98E633C3597ECD907A54E /* Cinera */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B4A7EE6AFE04D0C3F670C955 /* Build configuration list for PBXNativeTarget "Cinera" */;
+			buildPhases = (
+				84189CE18B39FF5E59D3B87C /* Sources */,
+				E22A30A9604A9AADB87145EA /* Resources */,
+				20DB3B4609CB63EB25DC99DB /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Cinera;
+			packageProductDependencies = (
+				9A696193C25C09ED50580F7C /* CineraCore */,
+			);
+			productName = Cinera;
+			productReference = 69C577FD4E648B1238001DCD /* Cinera.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		2077604F20D5BBC123A957E1 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					17D728217D8D2DD70FD45B8E = {
+						DevelopmentTeam = J4UJD4Z33J;
+						ProvisioningStyle = Automatic;
+					};
+					F2B98E633C3597ECD907A54E = {
+						DevelopmentTeam = J4UJD4Z33J;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 95C07F16479544C01070EB2F /* Build configuration list for PBXProject "Cinera" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = B9994F7B630F8EFD2A45D099;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				F952E7913053F2E4110AF2B5 /* XCLocalSwiftPackageReference "CineraCore" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = C14B55195A5EA2F046996F1E /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F2B98E633C3597ECD907A54E /* Cinera */,
+				17D728217D8D2DD70FD45B8E /* Cinera-mac */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		DBB4E876638C164C66A50653 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				97BBB24BA81E88D297DF18DA /* Assets.xcassets in Resources */,
+				ABE37269BA1F8086CD0FA7A3 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E22A30A9604A9AADB87145EA /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B4721C3BB530A565FF094D1C /* Assets.xcassets in Resources */,
+				82AEB6827E6D94BE2C153121 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2B95D13B135458AF1676A481 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				13A85D3FE31BA125A01B3D1B /* CineraIntents.swift in Sources */,
+				5C3E527193881B34A0F44402 /* CineraMacApp.swift in Sources */,
+				EA51B5BE80C6CDA0C6771941 /* MacConnectView.swift in Sources */,
+				D698F582BF97EE44A443538B /* MacDetailViews.swift in Sources */,
+				038AB75FB6C1D6CBBA7B7B78 /* MacDownloadsView.swift in Sources */,
+				B670865D76AC7F81EDEA3308 /* MacHomeView.swift in Sources */,
+				3B998BD2FB9B3A31555DCE80 /* MacLibraryView.swift in Sources */,
+				2FC576CF7709145959E96144 /* MacPaywall.swift in Sources */,
+				FF872DC0409D1E616AE388BB /* MacPlayerWindow.swift in Sources */,
+				8F26EBA3D09983A758BEA4B5 /* MacRootView.swift in Sources */,
+				136D0C6E7083634F35CFEA47 /* MacSettingsView.swift in Sources */,
+				FB457C27FD565888275F7102 /* MacStatsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		84189CE18B39FF5E59D3B87C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7DBCEE5FD5B97F537AB1984A /* CineraApp.swift in Sources */,
+				83713F05AB7006ED29B3E1AA /* CineraIntents.swift in Sources */,
+				176250D03FBC9B68EC7EEB66 /* ConnectView.swift in Sources */,
+				0AE70675101F538668B73D63 /* DownloadsView.swift in Sources */,
+				CE6071E9E58B50DB6F832B0B /* HomeEditView.swift in Sources */,
+				97DF4BC9A4355C32EBC5223E /* HomeView.swift in Sources */,
+				326A35F502C17F01DFDFA87E /* ItemDetailView.swift in Sources */,
+				690ABD13E5EE1B0959E54DBB /* ItemMenu.swift in Sources */,
+				0A2B158B217182E5179BE788 /* LibraryView.swift in Sources */,
+				D2A92AC1515A6916340C1E1D /* PaywallView.swift in Sources */,
+				B9F0EFB7BAD0859A0047553F /* PlayerControls.swift in Sources */,
+				99BB5B7F8CFEB8A41C698017 /* PlayerScreen.swift in Sources */,
+				E46615F6873B168E44BADEB8 /* RootView.swift in Sources */,
+				4A6F06B4A4334C83C329C9B1 /* SearchView.swift in Sources */,
+				596533430DB373D4CF40AC7D /* SeriesDetailView.swift in Sources */,
+				5E6FA9C59C2A45265D01D825 /* SettingsView.swift in Sources */,
+				ADC8D6C802717D51068E0ADD /* StatsView.swift in Sources */,
+				AD7D16A2939A5961D5FF730D /* SyncSheet.swift in Sources */,
+				477D5299C221ECE46BB880CE /* TitleDetailView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		3779604F85BB9D85B58314AE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-Midnight AppIcon-Aurora AppIcon-Ember AppIcon-Graphite";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
+				CODE_SIGN_ENTITLEMENTS = Cinera/Cinera.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Cinera/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.cinera;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		57CDDC9D682CE9C4A3B81A98 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = J4UJD4Z33J;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		BA3D3B40639DDA21EE2907A9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = J4UJD4Z33J;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		C09A6E6AABC85AEE5A5FC6D4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-Midnight AppIcon-Aurora AppIcon-Ember AppIcon-Graphite";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
+				CODE_SIGN_ENTITLEMENTS = Cinera/Cinera.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Cinera/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.cinera;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		DD12A885B93555DAC3342F48 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Cinera-mac/Cinera-mac.entitlements";
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Cinera-mac/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.cinera;
+				PRODUCT_NAME = Cinera;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		E3A85C96D84F612FBA079228 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Cinera-mac/Cinera-mac.entitlements";
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Cinera-mac/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.giantmushroom.cinera;
+				PRODUCT_NAME = Cinera;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		95C07F16479544C01070EB2F /* Build configuration list for PBXProject "Cinera" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BA3D3B40639DDA21EE2907A9 /* Debug */,
+				57CDDC9D682CE9C4A3B81A98 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B4A7EE6AFE04D0C3F670C955 /* Build configuration list for PBXNativeTarget "Cinera" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3779604F85BB9D85B58314AE /* Debug */,
+				C09A6E6AABC85AEE5A5FC6D4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F64E450DE950A3711C5EF020 /* Build configuration list for PBXNativeTarget "Cinera-mac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DD12A885B93555DAC3342F48 /* Debug */,
+				E3A85C96D84F612FBA079228 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		F952E7913053F2E4110AF2B5 /* XCLocalSwiftPackageReference "CineraCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = CineraCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		7C5610633407448EACE1DA10 /* CineraCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CineraCore;
+		};
+		9A696193C25C09ED50580F7C /* CineraCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CineraCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 2077604F20D5BBC123A957E1 /* Project object */;
+}

@@ -1,0 +1,579 @@
+import SwiftUI
+import CineraCore
+
+struct SettingsView: View {
+    @State private var showPaywall = false
+    @State private var confirmSignOut = false
+    @State private var editingHome = false
+    @AppStorage(CloudServerSync.enabledKey) private var cloudSync = true
+    @AppStorage(CloudSettings.enabledKey) private var cloudSettings = true
+    @State private var addingAccount = false
+    private var session: Session { Session.shared }
+    private var pro: ProStore { ProStore.shared }
+
+    var body: some View {
+        List {
+            if !pro.isPro {
+                Section {
+                    Button { showPaywall = true } label: { ProBanner() }
+                        .buttonStyle(.plain)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+            }
+
+            Section {
+                ForEach(session.accounts) { a in
+                    Button { session.switchTo(a) } label: {
+                        HStack(spacing: 12) {
+                            UserAvatar(a, size: 34)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(a.userName).foregroundStyle(.primary)
+                                Text(a.displayServer).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if a.id == session.current?.id {
+                                Image(systemName: "checkmark").foregroundStyle(Color.cineraAccent)
+                            }
+                        }
+                    }
+                    .swipeActions {
+                        Button("Remove", role: .destructive) { session.remove(a) }
+                    }
+                }
+                Button { addingAccount = true } label: {
+                    Label("Add User or Server", systemImage: "plus.circle")
+                }
+                Button("Sign Out", role: .destructive) { confirmSignOut = true }
+            } header: { Text("Accounts") } footer: {
+                Text("Add other users on your server for free. A second server needs Cinera Pro.")
+            }
+
+            Section("iCloud") {
+                Toggle(isOn: $cloudSync) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Remember Accounts")
+                        Text("Sign in automatically on your other devices").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: cloudSync) { _, on in if !on { session.forgetCloudServer() } }
+                Toggle(isOn: $cloudSettings) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Sync Settings")
+                        Text("Home layout, playback and appearance").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Section {
+                NavigationLink { DownloadsView().background(CineraBackground()) } label: {
+                    HStack {
+                        SettingsRow(icon: "arrow.down.circle.fill", tint: .green, title: "Downloads")
+                        let active = DownloadManager.shared.activeDownloads.count
+                        if active > 0 {
+                            Text("\(active)").font(.caption.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(Color.cineraAccent, in: Capsule()).foregroundStyle(Color.onCineraAccent)
+                        }
+                    }
+                }
+                Toggle(isOn: Binding(get: { Connectivity.shared.offlineMode }, set: { Connectivity.shared.offlineMode = $0 })) {
+                    SettingsRow(icon: "airplane", tint: .orange, title: "Offline Mode")
+                }
+            } footer: {
+                Text("Offline Mode shows only what's downloaded and stops talking to your server. Downloads also appear in Films and TV Shows automatically when you lose your connection.")
+            }
+
+            Section("Playback") {
+                NavigationLink { PlaybackSettingsView() } label: {
+                    SettingsRow(icon: "play.rectangle", tint: .blue, title: "Quality & Playback")
+                }
+                NavigationLink { SubtitleSettingsView() } label: {
+                    SettingsRow(icon: "captions.bubble", tint: .teal, title: "Subtitles & Audio")
+                }
+                NavigationLink { DownloadSettingsView() } label: {
+                    SettingsRow(icon: "arrow.down.to.line", tint: .mint, title: "Download Settings")
+                }
+            }
+
+            Section("Personalise") {
+                Button { editingHome = true } label: {
+                    SettingsRow(icon: "house", tint: .orange, title: "Customise Home")
+                }
+                .buttonStyle(.plain)
+                NavigationLink { LibrariesSettingsView() } label: {
+                    SettingsRow(icon: "rectangle.stack", tint: .purple, title: "Libraries", pro: !pro.isPro)
+                }
+                NavigationLink { AppearanceSettingsView() } label: {
+                    SettingsRow(icon: "paintpalette", tint: .pink, title: "Appearance")
+                }
+            }
+
+            Section("More") {
+                NavigationLink { StatsView() } label: {
+                    SettingsRow(icon: "chart.bar.xaxis", tint: .indigo, title: "Watch Stats", pro: !pro.isPro)
+                }
+                NavigationLink { TraktSettingsView() } label: {
+                    SettingsRow(icon: "checkmark.seal", tint: .red, title: "Trakt", pro: !pro.isPro)
+                }
+                NavigationLink { QuickConnectApproveView() } label: {
+                    SettingsRow(icon: "qrcode", tint: .teal, title: "Approve a Quick Connect Code")
+                }
+                ShareLink(item: DebugLog.exportURL()) {
+                    SettingsRow(icon: "ladybug", tint: .gray, title: "Export Debug Log")
+                }
+                .buttonStyle(.plain)
+            }
+
+            Section {
+                if pro.isPro {
+                    Label("Cinera Pro — thank you!", systemImage: "checkmark.seal.fill").foregroundStyle(Color.cineraAccent)
+                } else {
+                    Button("Restore Purchases") { Task { await pro.restore() } }
+                }
+                #if DEBUG
+                @Bindable var pro = pro
+                Toggle("Simulate Pro (Debug)", isOn: $pro.simulatePro)
+                #endif
+                LabeledContent("Version", value: AppIdentity.displayVersion)
+            } header: { Text("About") }
+        }
+        .scrollContentBackground(.hidden)
+        .navigationTitle("Settings")
+        .sheet(isPresented: $showPaywall) { PaywallView() }
+        .sheet(isPresented: $editingHome) { HomeEditView() }
+        .sheet(isPresented: $addingAccount) { NavigationStack { ConnectView(adding: true) } }
+        .confirmationDialog("Sign out of \(session.serverName ?? "this server")?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("Sign Out", role: .destructive) { session.signOut() }
+        } message: {
+            Text("Downloads stay on this device.")
+        }
+    }
+}
+
+struct SettingsRow: View {
+    let icon: String
+    let tint: Color
+    let title: String
+    var pro = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .background(tint.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            Text(title)
+            if pro { ProBadge() }
+            Spacer()
+        }
+    }
+}
+
+struct ProBanner: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            AppGlyph(size: 46)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Cinera Pro").font(.headline)
+                Text("Smart Sync, hidden libraries and more. One purchase, forever.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .background(
+            LinearGradient(colors: [Color.cineraAccent.opacity(0.28), Color.cineraAccent.opacity(0.08)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.cineraAccent.opacity(0.35)))
+    }
+}
+
+// MARK: - Playback
+
+struct PlaybackSettingsView: View {
+    var body: some View {
+        @Bindable var s = PlaybackSettings.shared
+        let caps = DeviceCapabilities.current
+        Form {
+            Section {
+                Picker("Wi-Fi Quality", selection: $s.wifiBitrate) {
+                    ForEach(Bitrate.allCases) { b in Text(b == .max ? b.label : "\(b.label) · \(b.hint)").tag(b) }
+                }
+                Picker("Cellular Quality", selection: $s.cellularBitrate) {
+                    ForEach(Bitrate.allCases) { b in Text(b == .max ? b.label : "\(b.label) · \(b.hint)").tag(b) }
+                }
+            } header: { Text("Streaming Quality") } footer: {
+                Text("When a file is above this bitrate, your server converts it on the fly. Maximum plays the original file whenever this device supports it.")
+            }
+
+            Section {
+                Picker("Player", selection: $s.engine) {
+                    ForEach(EngineMode.allCases) { Text($0.label).tag($0) }
+                }
+            } header: { Text("Player Engine") } footer: { Text(s.engine.detail) }
+
+            Section {
+                Picker("Conversion Format", selection: $s.preferredCodec) {
+                    ForEach(PreferredCodec.allCases) { Text($0.label).tag($0) }
+                }
+                Toggle("Always Convert", isOn: $s.forceTranscode)
+            } footer: {
+                Text("Always Convert makes the server transcode every file. Use it if a file plays with glitches.")
+            }
+
+            Section {
+                Toggle("Play HDR", isOn: $s.allowHDR).disabled(!caps.hdrDisplay)
+            } header: { Text("HDR") } footer: {
+                Text(caps.hdrDisplay
+                     ? "HDR10, HLG and Dolby Vision play in full on this display. Turn off to have the server convert HDR to SDR."
+                     : "This display doesn't support HDR. Your server converts HDR titles to SDR.")
+            }
+
+            Section("Hardware Support on This Device") {
+                ForEach(caps.details, id: \.name) { row in
+                    LabeledContent {
+                        Image(systemName: row.ok ? "checkmark.circle.fill" : "minus.circle")
+                            .foregroundStyle(row.ok ? Color.green : .secondary)
+                    } label: {
+                        Text(row.name)
+                        if !row.ok { Text(row.fallback).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+
+            Section("Episodes") {
+                Toggle("Auto-Play Next Episode", isOn: $s.autoPlayNext)
+                Picker("Intros", selection: $s.skipIntros) {
+                    ForEach(SkipMode.allCases) { Text($0.label).tag($0) }
+                }
+                Picker("Credits", selection: $s.skipCredits) {
+                    ForEach(SkipMode.allCases) { Text($0.label).tag($0) }
+                }
+            }
+
+            Section("Skip Buttons") {
+                Picker("Skip Back", selection: $s.skipBackSeconds) {
+                    ForEach([5, 10, 15, 30], id: \.self) { Text("\($0) seconds").tag($0) }
+                }
+                Picker("Skip Forward", selection: $s.skipForwardSeconds) {
+                    ForEach([10, 15, 30, 60], id: \.self) { Text("\($0) seconds").tag($0) }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(CineraBackground())
+        .navigationTitle("Quality & Playback")
+    }
+}
+
+struct SubtitleSettingsView: View {
+    var body: some View {
+        @Bindable var s = PlaybackSettings.shared
+        Form {
+            Section {
+                Toggle("Show Subtitles by Default", isOn: $s.subtitlesOn)
+                Picker("Subtitle Language", selection: $s.preferredSubtitleLanguage) {
+                    Text("Automatic").tag("")
+                    ForEach(LanguageList.common, id: \.code) { Text($0.name).tag($0.code) }
+                }
+                Picker("Audio Language", selection: $s.preferredAudioLanguage) {
+                    Text("Original").tag("")
+                    ForEach(LanguageList.common, id: \.code) { Text($0.name).tag($0.code) }
+                }
+            } footer: {
+                Text("Forced subtitles for foreign-language scenes always show.")
+            }
+            SubtitleStyleSection()
+            Section("Subtitle Size") {
+                Slider(value: $s.subtitleScale, in: 0.7...1.6, step: 0.1) {
+                    Text("Size")
+                } minimumValueLabel: { Text("A").font(.caption) } maximumValueLabel: { Text("A").font(.title3) }
+                SubtitleOverlay(text: "The quick brown fox jumps over the lazy dog.", raised: false)
+                    .frame(height: 120)
+                    .background(LinearGradient(colors: [Color(white: 0.25), .black], startPoint: .top, endPoint: .bottom),
+                                in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(CineraBackground())
+        .navigationTitle("Subtitles & Audio")
+    }
+}
+
+enum LanguageList {
+    /// ISO 639-2 codes, the form Jellyfin reports.
+    static let common: [(code: String, name: String)] = [
+        "eng", "spa", "fra", "deu", "ita", "por", "nld", "swe", "nor", "dan", "fin", "pol",
+        "rus", "jpn", "kor", "chi", "hin", "ara", "tur", "gre", "heb",
+    ].map { ($0, Locale.current.localizedString(forLanguageCode: $0) ?? $0) }
+        .sorted { $0.1 < $1.1 }
+}
+
+struct DownloadSettingsView: View {
+    var body: some View {
+        @Bindable var dl = DownloadManager.shared
+        Form {
+            Section {
+                Picker("Default Quality", selection: $dl.defaultQuality) {
+                    ForEach(DownloadQuality.allCases) { Text($0.label).tag($0) }
+                }
+                Toggle("Download on Cellular", isOn: $dl.allowCellular)
+            } footer: {
+                Text("Downloads continue in the background, even when Cinera is closed.")
+            }
+            Section("Smart Sync") {
+                Toggle(isOn: Binding(get: { dl.syncOnlyWhenCharging }, set: { dl.syncOnlyWhenCharging = $0 })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Only While Charging on Wi-Fi")
+                        Text("Smart Sync runs overnight or whenever you plug in").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!ProStore.shared.isPro)
+                if dl.rules.isEmpty {
+                    Text("Turn on Smart Sync from a show's download options to keep its next episodes ready.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                ForEach(Array(dl.rules.values)) { rule in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(rule.seriesName)
+                        Text(rule.summary).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .swipeActions { Button("Stop", role: .destructive) { dl.removeRule(seriesId: rule.seriesId) } }
+                }
+            }
+            Section("Storage") {
+                StorageSummary()
+                Button("Remove Watched Downloads") { dl.deleteWatched() }
+                Button("Remove All Downloads", role: .destructive) { dl.deleteAll() }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(CineraBackground())
+        .navigationTitle("Downloads")
+    }
+}
+
+struct LibrariesSettingsView: View {
+    @State private var showPaywall = false
+    var body: some View {
+        let pro = ProStore.shared.isPro
+        Form {
+            Section {
+                ForEach(LibraryStore.shared.libraries) { lib in
+                    Toggle(isOn: Binding(
+                        get: { !LibraryVisibility.shared.hiddenIds.contains(lib.id) },
+                        set: { v in if pro { LibraryVisibility.shared.setVisible(lib.id, v) } else { showPaywall = true } })) {
+                        Label(lib.displayName, systemImage: lib.libraryKind.icon)
+                    }
+                }
+            } footer: {
+                Text(pro ? "Hidden libraries don't appear on Home, in Films or TV Shows, or in search rows."
+                         : "Hiding libraries is part of Cinera Pro.")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(CineraBackground())
+        .navigationTitle("Libraries")
+        .sheet(isPresented: $showPaywall) { PaywallView() }
+    }
+}
+
+struct AppearanceSettingsView: View {
+    @State private var showPaywall = false
+    var body: some View {
+        let theme = Theme.shared
+        Form {
+            Section {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 64))], spacing: 18) {
+                    ForEach(AccentChoice.allCases) { c in
+                        Button {
+                            if c == .gold || ProStore.shared.isPro { theme.accentChoice = c } else { showPaywall = true }
+                        } label: {
+                            VStack(spacing: 6) {
+                                Circle().fill(c.color)
+                                    .frame(width: 44, height: 44)
+                                    .overlay {
+                                        if theme.effective == c {
+                                            Image(systemName: "checkmark").font(.headline).foregroundStyle(c.onColor)
+                                        } else if c != .gold && !ProStore.shared.isPro {
+                                            Image(systemName: "lock.fill").font(.caption).foregroundStyle(c.onColor.opacity(0.7))
+                                        }
+                                    }
+                                Text(c.name).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 8)
+            } header: { Text("Accent Colour") }
+
+            Section {
+                Toggle(isOn: Binding(get: { PlayerPreferences.shared.trueBlack && ProStore.shared.isPro },
+                                     set: { v in if ProStore.shared.isPro { PlayerPreferences.shared.trueBlack = v } else { showPaywall = true } })) {
+                    HStack { Text("True Black Background"); if !ProStore.shared.isPro { ProBadge() } }
+                }
+            } footer: { Text("Pure black behind everything. Looks great and saves power on OLED screens.") }
+
+            Section {
+                AppIconPicker(showPaywall: $showPaywall)
+            } header: {
+                HStack { Text("App Icon"); if !ProStore.shared.isPro { ProBadge() } }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(CineraBackground())
+        .navigationTitle("Appearance")
+        .sheet(isPresented: $showPaywall) { PaywallView() }
+    }
+}
+
+struct AppIconPicker: View {
+    @Binding var showPaywall: Bool
+    @State private var current = AppIconChoice(alternateName: UIApplication.shared.alternateIconName)
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 14)], spacing: 16) {
+                ForEach(AppIconChoice.allCases) { choice in
+                    Button { select(choice) } label: {
+                        VStack(spacing: 6) {
+                            Image(choice.previewAsset)
+                                .resizable()
+                                .aspectRatio(1, contentMode: .fit)
+                                .frame(width: 64, height: 64)
+                                .clipShape(RoundedRectangle(cornerRadius: 14.5, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 14.5, style: .continuous)
+                                        .stroke(current == choice ? Color.cineraAccent : Color.cineraStroke, lineWidth: current == choice ? 3 : 0.5)
+                                }
+                                .overlay(alignment: .bottomTrailing) {
+                                    if choice.requiresPro && !ProStore.shared.isPro {
+                                        Image(systemName: "lock.fill").font(.caption2).padding(4)
+                                            .background(.black.opacity(0.6), in: Circle()).foregroundStyle(.white).offset(x: 4, y: 4)
+                                    }
+                                }
+                            Text(choice.title).font(.caption2).foregroundStyle(current == choice ? .primary : .secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func select(_ choice: AppIconChoice) {
+        guard choice != current else { return }
+        if choice.requiresPro && !ProStore.shared.isPro { showPaywall = true; return }
+        guard UIApplication.shared.supportsAlternateIcons else { return }
+        Task {
+            do {
+                try await UIApplication.shared.setAlternateIconName(choice.alternateName)
+                current = choice
+                AppIconChoice.saved = choice
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+struct SubtitleStyleSection: View {
+    @State private var showPaywall = false
+    var body: some View {
+        @Bindable var px = PlayerPreferences.shared
+        let pro = ProStore.shared.isPro
+        Section {
+            Picker("Font", selection: gate($px.subtitleFont)) { ForEach(SubtitleFont.allCases) { Text($0.label).tag($0) } }
+            Picker("Colour", selection: gate($px.subtitleColour)) { ForEach(SubtitleColour.allCases) { Text($0.label).tag($0) } }
+            Picker("Background", selection: gate($px.subtitleBackdrop)) { ForEach(SubtitleBackdrop.allCases) { Text($0.label).tag($0) } }
+            Toggle("Bold", isOn: gate($px.subtitleBold))
+            VStack(alignment: .leading) {
+                Text("Position")
+                Slider(value: gate($px.subtitlePosition), in: 0...1) { Text("Position") } minimumValueLabel: { Text("Low").font(.caption) } maximumValueLabel: { Text("High").font(.caption) }
+            }
+        } header: {
+            HStack { Text("Subtitle Style"); if !pro { ProBadge() } }
+        }
+        .sheet(isPresented: $showPaywall) { PaywallView() }
+    }
+
+    private func gate<T>(_ b: Binding<T>) -> Binding<T> {
+        Binding(get: { b.wrappedValue }, set: { v in if ProStore.shared.isPro { b.wrappedValue = v } else { showPaywall = true } })
+    }
+}
+
+struct QuickConnectApproveView: View {
+    @State private var code = ""
+    @State private var status: String?
+    @State private var busy = false
+    var body: some View {
+        Form {
+            Section {
+                TextField("6-digit code", text: $code)
+                    .keyboardType(.numberPad)
+                    .font(.title2.monospacedDigit())
+                Button(busy ? "Approving…" : "Approve") {
+                    Task {
+                        busy = true
+                        do {
+                            try await Session.shared.client?.quickConnectAuthorize(code: code.trimmingCharacters(in: .whitespaces))
+                            status = "Approved. The other device will sign in as \(Session.shared.userName ?? "you")."
+                            code = ""
+                        } catch { status = "That code didn't work. Check it hasn't expired." }
+                        busy = false
+                    }
+                }
+                .disabled(code.count < 6 || busy)
+            } footer: {
+                Text("Sign in on a TV or another device by choosing Quick Connect there and entering its code here.")
+            }
+            if let status { Section { Text(status) } }
+        }
+        .scrollContentBackground(.hidden)
+        .background(CineraBackground())
+        .navigationTitle("Quick Connect")
+    }
+}
+
+struct TraktSettingsView: View {
+    @State private var showPaywall = false
+    var body: some View {
+        @Bindable var t = TraktService.shared
+        Form {
+            if !t.isConfigured {
+                Section { Text("Trakt isn't set up in this build. Add your Trakt API keys to TraktSecrets.swift.").foregroundStyle(.secondary) }
+            } else if t.isSignedIn {
+                Section {
+                    LabeledContent("Signed In As", value: t.userName ?? "Trakt user")
+                    Toggle("Scrobble What I Watch", isOn: $t.enabled)
+                    Button("Sign Out", role: .destructive) { t.signOut() }
+                } footer: { Text("Films and episodes you finish in Cinera are added to your Trakt history.") }
+            } else if let code = t.pendingCode {
+                Section {
+                    Text(code).font(.system(size: 40, weight: .heavy, design: .monospaced)).frame(maxWidth: .infinity)
+                    if let url = t.verificationURL { Link("Open \(url.host ?? "trakt.tv")", destination: url) }
+                    Button("Cancel", role: .cancel) { t.cancelSignIn() }
+                } footer: { Text("Enter this code at trakt.tv/activate. Cinera will finish signing in automatically.") }
+            } else {
+                Section {
+                    Button { if ProStore.shared.isPro { Task { await t.beginSignIn() } } else { showPaywall = true } } label: {
+                        HStack { Label("Connect Trakt", systemImage: "link"); if !ProStore.shared.isPro { ProBadge() } }
+                    }
+                } footer: { Text("Keep your Trakt history up to date automatically.") }
+            }
+            if let e = t.lastError { Section { Text(e).foregroundStyle(.red) } }
+        }
+        .scrollContentBackground(.hidden)
+        .background(CineraBackground())
+        .navigationTitle("Trakt")
+        .sheet(isPresented: $showPaywall) { PaywallView() }
+    }
+}

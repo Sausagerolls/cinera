@@ -1,0 +1,180 @@
+import SwiftUI
+import AppKit
+import CineraCore
+
+@main
+struct CineraMacApp: App {
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
+
+    var body: some Scene {
+        WindowGroup("Cinera", id: "main") {
+            MacRootView()
+                .tint(Color.cineraAccent)
+                .preferredColorScheme(.dark)
+                .frame(minWidth: 960, minHeight: 620)
+        }
+        .defaultSize(width: 1360, height: 860)
+        .windowToolbarStyle(.unified)
+        .commands {
+            SidebarCommands()
+            PlaybackCommands()
+            CommandGroup(replacing: .newItem) {}
+        }
+
+        WindowGroup("Player", id: "player", for: PlayRequest.self) { $request in
+            if let request {
+                MacPlayerWindow(request: request)
+                    .preferredColorScheme(.dark)
+            }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 720)
+        .windowResizability(.contentMinSize)
+
+        Settings {
+            MacSettingsView()
+                .tint(Color.cineraAccent)
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+
+final class MacAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            MacAppIcon.apply()
+            _ = DownloadManager.shared
+            Connectivity.shared.recheck()
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { @MainActor in
+            Connectivity.shared.recheck()
+            await OfflineProgressQueue.shared.flush()
+            await DownloadManager.shared.applyRules()
+        }
+    }
+}
+
+/// What a player window plays. Each request opens its own window.
+struct PlayRequest: Codable, Hashable {
+    var item: BaseItem
+    var startAt: TimeInterval?
+    var nonce = UUID()
+}
+
+/// Environment action that opens a player window.
+struct PlayAction {
+    var handler: (BaseItem, TimeInterval?) -> Void = { _, _ in }
+    func callAsFunction(_ item: BaseItem, from start: TimeInterval? = nil) { handler(item, start) }
+}
+
+private struct PlayActionKey: EnvironmentKey {
+    static let defaultValue = PlayAction()
+}
+
+extension EnvironmentValues {
+    var play: PlayAction {
+        get { self[PlayActionKey.self] }
+        set { self[PlayActionKey.self] = newValue }
+    }
+}
+
+// MARK: - Menu commands
+
+struct PlayerFocusKey: FocusedValueKey {
+    typealias Value = PlayerController
+}
+
+extension FocusedValues {
+    var player: PlayerController? {
+        get { self[PlayerFocusKey.self] }
+        set { self[PlayerFocusKey.self] = newValue }
+    }
+}
+
+struct PlaybackCommands: Commands {
+    @FocusedValue(\.player) private var player
+
+    var body: some Commands {
+        CommandMenu("Playback") {
+            Button(player?.isPlaying == true ? "Pause" : "Play") { player?.togglePlay() }
+                .keyboardShortcut(.space, modifiers: [])
+                .disabled(player == nil)
+            Divider()
+            Button("Skip Back") { player?.skipBackward() }
+                .keyboardShortcut(.leftArrow, modifiers: [])
+                .disabled(player == nil)
+            Button("Skip Forward") { player?.skipForward() }
+                .keyboardShortcut(.rightArrow, modifiers: [])
+                .disabled(player == nil)
+            Button("Skip Intro or Credits") { player?.skipActiveSegment() }
+                .keyboardShortcut("s", modifiers: [])
+                .disabled(player?.activeSegment == nil)
+            Button("Next Episode") { player?.playNext() }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(player?.nextEpisode == nil)
+            Divider()
+            Button("Volume Up") { if let p = player { p.volume += 0.1 } }
+                .keyboardShortcut(.upArrow, modifiers: [])
+                .disabled(player == nil)
+            Button("Volume Down") { if let p = player { p.volume -= 0.1 } }
+                .keyboardShortcut(.downArrow, modifiers: [])
+                .disabled(player == nil)
+            Button("Mute") { if let p = player { p.isMuted.toggle() } }
+                .keyboardShortcut("m", modifiers: [])
+                .disabled(player == nil)
+            Divider()
+            Button("Subtitles Off") { player?.selectSubtitle(nil) }
+                .disabled(player?.selectedSubtitleIndex == nil)
+        }
+    }
+}
+
+// MARK: - Shared Mac styling
+
+extension View {
+    /// Soft dark fade under a transparent window toolbar, so its title and
+    /// buttons stay readable over artwork and over content scrolling beneath.
+    func toolbarScrim(_ enabled: Bool = true) -> some View {
+        overlay(alignment: .top) {
+            if enabled {
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.78), location: 0),
+                    .init(color: .black.opacity(0.55), location: 0.35),
+                    .init(color: .black.opacity(0.2), location: 0.7),
+                    .init(color: .black.opacity(0), location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+                .frame(height: 150)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+            }
+        }
+    }
+
+    /// Lifts a card slightly under the pointer.
+    func hoverLift(_ scale: CGFloat = 1.04) -> some View { modifier(HoverLift(scale: scale)) }
+}
+
+private struct HoverLift: ViewModifier {
+    let scale: CGFloat
+    @State private var hovering = false
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(hovering ? scale : 1)
+            .shadow(color: .black.opacity(hovering ? 0.45 : 0), radius: hovering ? 16 : 0, y: hovering ? 8 : 0)
+            .animation(.spring(duration: 0.3, bounce: 0.25), value: hovering)
+            .onHover { hovering = $0 }
+    }
+}
+
+/// Mac apps can't swap their Finder icon, so the chosen icon is applied to
+/// the Dock while Cinera runs. Falls back to the default if Pro lapses.
+enum MacAppIcon {
+    @MainActor static func apply() {
+        var choice = AppIconChoice.saved
+        if choice.requiresPro && !ProStore.shared.isPro { choice = .sunset }
+        NSApp.applicationIconImage = choice == .sunset ? nil : NSImage(named: choice.dockAsset)
+    }
+}

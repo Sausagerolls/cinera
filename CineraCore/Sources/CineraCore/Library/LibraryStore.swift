@@ -1,0 +1,444 @@
+import Foundation
+import Observation
+
+public enum LibraryKind: String, Sendable {
+    case movies, tvshows, other
+
+    public init(collectionType: String?) {
+        switch collectionType?.lowercased() {
+        case "movies": self = .movies
+        case "tvshows": self = .tvshows
+        default: self = .other
+        }
+    }
+
+    public var itemTypes: [ItemKind] {
+        switch self {
+        case .movies: return [.movie]
+        case .tvshows: return [.series]
+        case .other: return [.movie, .series, .video]
+        }
+    }
+
+    public var icon: String {
+        switch self {
+        case .movies: return "film"
+        case .tvshows: return "tv"
+        case .other: return "folder"
+        }
+    }
+}
+
+public extension BaseItem {
+    var libraryKind: LibraryKind { LibraryKind(collectionType: collectionType) }
+}
+
+/// Server libraries plus everything the home screen shows.
+@MainActor
+@Observable
+public final class LibraryStore {
+    public static let shared = LibraryStore()
+
+    public private(set) var libraries: [BaseItem] = []
+    public private(set) var isLoading = false
+    public private(set) var lastError: String?
+
+    // Home rows
+    public private(set) var featured: [BaseItem] = []
+    public private(set) var continueWatching: [BaseItem] = []
+    public private(set) var nextUp: [BaseItem] = []
+    public private(set) var latestMovies: [BaseItem] = []
+    public private(set) var latestEpisodes: [BaseItem] = []
+    public private(set) var favourites: [BaseItem] = []
+    public private(set) var unwatchedPicks: [BaseItem] = []
+    public private(set) var latestByLibrary: [String: [BaseItem]] = [:]
+    public private(set) var collections: [BaseItem] = []
+    public private(set) var customRows: [String: [BaseItem]] = [:]
+    public private(set) var homeLoadedAt: Date?
+
+    /// Bumped when an item's watched/favourite state changes so open views refresh.
+    public private(set) var userDataRevision = 0
+
+    private init() {}
+
+    // MARK: Libraries
+
+    /// Video libraries the user can see (music, books etc. are skipped).
+    public var visibleLibraries: [BaseItem] {
+        let vis = LibraryVisibility.shared
+        return libraries.filter { vis.isVisible($0.id) }
+    }
+    public var movieLibraries: [BaseItem] { visibleLibraries.filter { $0.libraryKind == .movies } }
+    public var showLibraries: [BaseItem] { visibleLibraries.filter { $0.libraryKind == .tvshows } }
+    public var otherLibraries: [BaseItem] { visibleLibraries.filter { $0.libraryKind == .other } }
+
+    public func loadLibraries() async {
+        guard let client = Session.shared.client else { return }
+        do {
+            let views = try await client.userViews()
+            libraries = views.filter {
+                let t = $0.collectionType?.lowercased()
+                return t == "movies" || t == "tvshows" || t == "homevideos" || t == "mixed" || t == nil
+            }
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    // MARK: Home
+
+    public func invalidateHome() { homeLoadedAt = nil }
+
+    /// Fills the user's custom rows (Pro).
+    public func loadCustomRows() async {
+        guard ProStore.shared.isPro, let client = Session.shared.client else { customRows = [:]; return }
+        var out: [String: [BaseItem]] = [:]
+        for s in HomeLayout.shared.sections where s.enabled {
+            guard let row = s.custom else { continue }
+            out[row.id] = (try? await client.items(row.query).items) ?? []
+        }
+        customRows = out
+    }
+
+    public func loadHome(force: Bool = false) async {
+        guard let client = Session.shared.client else { return }
+        if !force, let t = homeLoadedAt, Date().timeIntervalSince(t) < 60 { return }
+        isLoading = true
+        defer { isLoading = false }
+        if libraries.isEmpty || force { await loadLibraries() }
+
+        let hidden = LibraryVisibility.shared.hasHidden
+        let movieLibs = movieLibraries.map(\.id)
+        let showLibs = showLibraries.map(\.id)
+        let visible = visibleLibraries
+
+        async let resume = perLibrary(hidden ? visible.map(\.id) : [nil]) { id in try await client.resume(parentId: id, limit: 24) }
+        async let next = perLibrary(hidden ? showLibs : [nil]) { id in try await client.nextUp(parentId: id, limit: 24) }
+        async let movies = perLibrary(movieLibs) { id in try await client.latest(parentId: id, types: [.movie], limit: 24) }
+        async let episodes = perLibrary(showLibs) { id in try await client.latest(parentId: id, types: [.episode], limit: 24) }
+        async let favs = favouriteItems(client)
+        async let picks = unwatched(client, libs: movieLibs)
+
+        let (r, n, m, e, f, p) = await (resume, next, movies, episodes, favs, picks)
+        continueWatching = r
+        nextUp = n
+        latestMovies = m.sorted { ($0.dateCreated ?? .distantPast) > ($1.dateCreated ?? .distantPast) }
+        latestEpisodes = e.sorted { ($0.dateCreated ?? .distantPast) > ($1.dateCreated ?? .distantPast) }
+        favourites = f
+        unwatchedPicks = p
+
+        var byLib: [String: [BaseItem]] = [:]
+        for lib in visible {
+            byLib[lib.id] = (try? await client.latest(parentId: lib.id, types: lib.libraryKind == .tvshows ? [.series, .episode] : lib.libraryKind.itemTypes, limit: 20)) ?? []
+        }
+        latestByLibrary = byLib
+
+        var cq = JellyfinClient.ItemQuery(types: [.boxSet])
+        cq.sort = .title
+        cq.limit = 40
+        collections = (try? await client.items(cq).items) ?? []
+        await Watchlist.shared.load()
+        await loadCustomRows()
+
+        // Hero: recent films and shows that have backdrop art.
+        let heroPool = (latestMovies.prefix(6) + latestEpisodes.prefix(6).map { $0 })
+            .filter { $0.backdropImageTags?.isEmpty == false || $0.parentBackdropImageTags?.isEmpty == false }
+        var seen = Set<String>()
+        featured = Array(heroPool.filter { seen.insert($0.seriesId ?? $0.id).inserted }.prefix(8))
+        homeLoadedAt = Date()
+        lastError = nil
+        SpotlightIndex.index(continueWatching + nextUp + latestMovies + unwatchedPicks + favourites)
+    }
+
+    /// Runs a query once per library (nil = unscoped) and merges the results.
+    private func perLibrary(_ ids: [String?], _ fetch: @escaping (String?) async throws -> [BaseItem]) async -> [BaseItem] {
+        var out: [BaseItem] = []
+        for id in ids {
+            if let items = try? await fetch(id) { out += items }
+        }
+        return out
+    }
+
+    private func favouriteItems(_ client: JellyfinClient) async -> [BaseItem] {
+        var q = JellyfinClient.ItemQuery(types: [.movie, .series])
+        q.filter = .favourites
+        q.sort = .dateAdded
+        q.ascending = false
+        q.limit = 30
+        return (try? await client.items(q).items) ?? []
+    }
+
+    private func unwatched(_ client: JellyfinClient, libs: [String]) async -> [BaseItem] {
+        var out: [BaseItem] = []
+        for id in libs {
+            var q = JellyfinClient.ItemQuery(parentId: id, types: [.movie])
+            q.filter = .unwatched
+            q.sort = .random
+            q.limit = 16
+            out += (try? await client.items(q).items) ?? []
+        }
+        return Array(out.shuffled().prefix(20))
+    }
+
+    // MARK: User data
+
+    public func toggleFavourite(_ item: BaseItem) async -> Bool? {
+        guard let client = Session.shared.client else { return nil }
+        let value = !item.isFavorite
+        do {
+            try await client.setFavourite(item.id, value)
+            userDataRevision += 1
+            invalidateHome()
+            return value
+        } catch { return nil }
+    }
+
+    public func setPlayed(_ item: BaseItem, _ played: Bool) async -> Bool {
+        guard let client = Session.shared.client else { return false }
+        do {
+            try await client.setPlayed(item.id, played)
+            DownloadManager.shared.notePosition(item.id, position: 0, played: played)
+            userDataRevision += 1
+            invalidateHome()
+            return true
+        } catch { return false }
+    }
+
+    public func reset() {
+        libraries = []
+        featured = []; continueWatching = []; nextUp = []
+        latestMovies = []; latestEpisodes = []; favourites = []; unwatchedPicks = []
+        latestByLibrary = [:]
+        collections = []
+        homeLoadedAt = nil
+        Watchlist.shared.reset()
+    }
+}
+
+// MARK: - Library browsing
+
+/// Paged grid of one library (or all films / all shows) with sort and filters.
+@MainActor
+@Observable
+public final class LibraryBrowser {
+    public let libraryIds: [String]
+    public let types: [ItemKind]
+
+    public private(set) var items: [BaseItem] = []
+    public private(set) var total = 0
+    public private(set) var isLoading = false
+    public private(set) var genres: [String] = []
+    public var error: String?
+
+    public var sort: SortOrder { didSet { if oldValue != sort { ascending = sort.defaultAscending; persist(); reload() } } }
+    public var ascending: Bool { didSet { if oldValue != ascending { persist(); reload() } } }
+    public var filter: WatchFilter = .all { didSet { if oldValue != filter { reload() } } }
+    public var genre: String? { didSet { if oldValue != genre { reload() } } }
+    public var decade: Int? { didSet { if oldValue != decade { reload() } } }
+    public var resolution: ResolutionFilter = .any { didSet { if oldValue != resolution { reload() } } }
+    public var rating: String? { didSet { if oldValue != rating { reload() } } }
+    @ObservationIgnored private var jumpTask: Task<Void, Never>?
+    public private(set) var ratings: [String] = []
+
+    public var activeFilterCount: Int {
+        [genre != nil, decade != nil, resolution != .any, rating != nil, filter != .all].filter { $0 }.count
+    }
+
+    public func clearFilters() {
+        genre = nil; decade = nil; resolution = .any; rating = nil; filter = .all
+    }
+
+    @ObservationIgnored private let key: String
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    private let pageSize = 120
+
+    public init(libraryIds: [String], types: [ItemKind]) {
+        self.libraryIds = libraryIds
+        self.types = types
+        self.key = "browse.\(types.map(\.rawValue).joined())"
+        let d = UserDefaults.standard
+        sort = SortOrder(rawValue: d.string(forKey: key + ".sort") ?? "") ?? .title
+        ascending = d.object(forKey: key + ".asc") as? Bool ?? true
+    }
+
+    private func persist() {
+        UserDefaults.standard.set(sort.rawValue, forKey: key + ".sort")
+        UserDefaults.standard.set(ascending, forKey: key + ".asc")
+    }
+
+    public func reload() {
+        loadTask?.cancel()
+        items = []
+        total = 0
+        loadTask = Task { await loadMore() }
+    }
+
+    public func loadIfNeeded() async {
+        if items.isEmpty && !isLoading { await loadMore() }
+        if genres.isEmpty, !Connectivity.shared.isOffline, let client = Session.shared.client {
+            var all = Set<String>()
+            for id in libraryIds { all.formUnion((try? await client.genres(parentId: id, types: types)) ?? []) }
+            genres = all.sorted()
+            var r = Set<String>()
+            for id in libraryIds { r.formUnion((try? await client.officialRatings(parentId: id)) ?? []) }
+            ratings = r.sorted()
+        }
+    }
+
+    public func loadMoreIfNeeded(current item: BaseItem) {
+        guard !isLoading, items.count < total,
+              let i = items.firstIndex(of: item), i >= items.count - 30 else { return }
+        Task { await loadMore() }
+    }
+
+    /// Libraries are merged: with one library it's a straight page; with
+    /// several, each page pulls from every library and is re-sorted.
+    public func loadMore() async {
+        if Connectivity.shared.isOffline {
+            loadDownloaded()
+            return
+        }
+        guard let client = Session.shared.client, !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        var batch: [BaseItem] = []
+        var count = 0
+        let ids: [String?] = libraryIds.isEmpty ? [nil] : libraryIds
+        for id in ids {
+            var q = JellyfinClient.ItemQuery(parentId: id, types: types)
+            q.sort = sort
+            q.ascending = ascending
+            q.filter = filter
+            q.genres = genre.map { [$0] } ?? []
+            if let decade { q.years = Array(decade..<(decade + 10)) }
+            q.resolution = resolution
+            q.officialRatings = rating.map { [$0] } ?? []
+            q.limit = pageSize
+            q.startIndex = ids.count == 1 ? items.count : nil
+            if ids.count > 1 { q.limit = nil }
+            do {
+                let r = try await client.items(q)
+                batch += r.items
+                count += r.totalRecordCount ?? r.items.count
+            } catch {
+                self.error = error.localizedDescription
+                return
+            }
+        }
+        if Task.isCancelled { return }
+        if ids.count > 1 {
+            batch = sortLocally(batch)
+            items = batch
+        } else {
+            items += batch
+        }
+        total = count
+        error = nil
+    }
+
+    /// Offline: the same list built from what's downloaded, with the same
+    /// sort and filters applied locally.
+    private func loadDownloaded() {
+        let dl = DownloadManager.shared
+        var list: [BaseItem] = []
+        if types.contains(.movie) || types.contains(.video) {
+            list += dl.downloadedMovies.filter(\.isComplete).map(\.item)
+        }
+        if types.contains(.series) { list += dl.downloadedSeries }
+        if let genre { list = list.filter { $0.genres?.contains(genre) ?? false } }
+        if let decade { list = list.filter { ($0.productionYear ?? 0) >= decade && ($0.productionYear ?? 0) < decade + 10 } }
+        if let rating { list = list.filter { $0.officialRating == rating } }
+        switch resolution {
+        case .any: break
+        case .uhd: list = list.filter { ($0.primaryVideoStream?.width ?? 0) >= 3200 }
+        case .hd: list = list.filter { ($0.primaryVideoStream?.width ?? 0) >= 1200 }
+        case .sd: list = list.filter { ($0.primaryVideoStream?.width ?? 0) < 1200 }
+        }
+        switch filter {
+        case .all: break
+        case .unwatched: list = list.filter { !$0.isPlayed }
+        case .watched: list = list.filter(\.isPlayed)
+        case .favourites: list = list.filter(\.isFavorite)
+        case .inProgress: list = list.filter { $0.progress != nil }
+        }
+        items = sortLocally(list)
+        total = items.count
+        let all = dl.downloadedMovies.map(\.item) + dl.downloadedSeries
+        genres = Array(Set(all.flatMap { $0.genres ?? [] })).sorted()
+        ratings = Array(Set(all.compactMap(\.officialRating))).sorted()
+        error = nil
+    }
+
+    /// A–Z jump within the list: finds where `letter` starts (nil = top),
+    /// loads pages down to it, then calls `scroll` with that item's id.
+    /// Rapid calls (dragging along the strip) cancel the previous one.
+    public func jump(to letter: String?, scroll: @escaping @MainActor (String) -> Void) {
+        jumpTask?.cancel()
+        jumpTask = Task {
+            guard let letter else {
+                if let first = items.first { scroll(first.id) }
+                return
+            }
+            if let i = localIndex(of: letter), i < items.count, items.count >= total || i < items.count - 1 {
+                scroll(items[i].id)
+                return
+            }
+            // Ask the server how many titles sort before the letter.
+            guard libraryIds.count <= 1, let client = Session.shared.client else { return }
+            var q = JellyfinClient.ItemQuery(parentId: libraryIds.first, types: types)
+            q.filter = filter
+            q.genres = genre.map { [$0] } ?? []
+            if let decade { q.years = Array(decade..<(decade + 10)) }
+            q.resolution = resolution
+            q.officialRatings = rating.map { [$0] } ?? []
+            q.before = letter
+            q.limit = 0
+            guard let count = try? await client.items(q).totalRecordCount, !Task.isCancelled else { return }
+            while items.count <= count && items.count < total && !Task.isCancelled {
+                let before = items.count
+                await loadMore()
+                if items.count == before { break }
+            }
+            guard !Task.isCancelled, !items.isEmpty else { return }
+            scroll(items[min(count, items.count - 1)].id)
+        }
+    }
+
+    /// First loaded item whose sort name starts at or after the letter.
+    private func localIndex(of letter: String) -> Int? {
+        let l = letter.lowercased()
+        return items.firstIndex { item in
+            let key = (item.sortName ?? item.name ?? "").lowercased()
+            return key >= l
+        }
+    }
+
+    private func sortLocally(_ list: [BaseItem]) -> [BaseItem] {
+        let sorted: [BaseItem]
+        switch sort {
+        case .title: sorted = list.sorted { ($0.sortName ?? $0.name ?? "").localizedStandardCompare($1.sortName ?? $1.name ?? "") == .orderedAscending }
+        case .dateAdded: sorted = list.sorted { ($0.dateCreated ?? .distantPast) < ($1.dateCreated ?? .distantPast) }
+        case .releaseDate: sorted = list.sorted { ($0.premiereDate ?? .distantPast) < ($1.premiereDate ?? .distantPast) }
+        case .rating: sorted = list.sorted { ($0.communityRating ?? 0) < ($1.communityRating ?? 0) }
+        case .runtime: sorted = list.sorted { ($0.runTimeTicks ?? 0) < ($1.runTimeTicks ?? 0) }
+        case .lastPlayed: sorted = list.sorted { ($0.userData?.lastPlayedDate ?? .distantPast) < ($1.userData?.lastPlayedDate ?? .distantPast) }
+        case .random: return list.shuffled()
+        }
+        return ascending ? sorted : sorted.reversed()
+    }
+}
+
+/// Recent searches (last 10).
+public enum SearchHistory {
+    private static let key = "cinera.searchHistory"
+    public static var items: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+    public static func add(_ term: String) {
+        let t = term.trimmingCharacters(in: .whitespaces)
+        guard t.count >= 2 else { return }
+        var list = items.filter { $0.caseInsensitiveCompare(t) != .orderedSame }
+        list.insert(t, at: 0)
+        UserDefaults.standard.set(Array(list.prefix(10)), forKey: key)
+    }
+    public static func clear() { UserDefaults.standard.removeObject(forKey: key) }
+}

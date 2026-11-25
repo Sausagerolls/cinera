@@ -1,0 +1,138 @@
+name: Cinera
+options:
+  bundleIdPrefix: com.giantmushroom
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    DEVELOPMENT_TEAM: J4UJD4Z33J
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
+packages:
+  CineraCore:
+    path: CineraCore
+targets:
+  Cinera:
+    type: application
+    platform: iOS
+    sources:
+      - path: Cinera
+        excludes: ["*.storekit"]
+      - path: Cinera/Cinera.storekit
+        buildPhase: none
+      - path: Shared/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: Shared
+        excludes: ["*.xcprivacy"]
+    dependencies:
+      - package: CineraCore
+    entitlements:
+      path: Cinera/Cinera.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.giantmushroom.cinera
+          - $(AppIdentifierPrefix)com.giantmushroom.bolera
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.giantmushroom.cinera
+        com.apple.developer.group-session: true
+    info:
+      path: Cinera/Info.plist
+      properties:
+        CFBundleDisplayName: Cinera
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UIBackgroundModes: [audio, fetch, processing]
+        BGTaskSchedulerPermittedIdentifiers: [com.giantmushroom.cinera.smartsync]
+        NSSupportsGroupActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.giantmushroom.cinera
+            CFBundleURLSchemes: [cinera]
+        NSUserActivityTypes: [com.apple.corespotlightitem]
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: Cinera connects to your Jellyfin server on your local network.
+        NSBonjourServices: [_jellyfin._tcp]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.giantmushroom.cinera
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-Midnight AppIcon-Aurora AppIcon-Ember AppIcon-Graphite"
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: NO
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+    scheme:
+      storeKitConfiguration: Cinera/Cinera.storekit
+  Cinera-mac:
+    type: application
+    platform: macOS
+    sources:
+      - path: Cinera-mac
+      - path: Shared
+        excludes: ["*.xcprivacy"]
+      - path: Shared/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - package: CineraCore
+    entitlements:
+      path: Cinera-mac/Cinera-mac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.files.user-selected.read-write: true
+        com.apple.security.files.bookmarks.app-scope: true
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.giantmushroom.cinera
+          - $(AppIdentifierPrefix)com.giantmushroom.bolera
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.giantmushroom.cinera
+        com.apple.developer.group-session: true
+    info:
+      path: Cinera-mac/Info.plist
+      properties:
+        CFBundleDisplayName: Cinera
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.entertainment
+        NSSupportsGroupActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.giantmushroom.cinera
+            CFBundleURLSchemes: [cinera]
+        NSUserActivityTypes: [com.apple.corespotlightitem]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.giantmushroom.cinera
+        PRODUCT_NAME: Cinera
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_HARDENED_RUNTIME: YES
+    scheme:
+      storeKitConfiguration: Cinera/Cinera.storekit
