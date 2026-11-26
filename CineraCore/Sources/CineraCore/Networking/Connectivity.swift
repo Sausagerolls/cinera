@@ -26,6 +26,9 @@ public final class Connectivity {
         }
     }
 
+    /// Lost the server without the user asking (Offline Mode hides the notice).
+    public var showsOfflineNotice: Bool { !offlineMode && (!hasNetwork || !serverReachable) }
+
     /// Show downloaded content only.
     public var isOffline: Bool { offlineMode || !hasNetwork || !serverReachable }
 

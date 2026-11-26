@@ -12,6 +12,7 @@ public enum PlayMethod: String, Sendable {
     case directStream = "DirectStream"
     case transcode = "Transcode"
     case offline = "Offline"
+    case fromMac = "FromMac"
 
     public var label: String {
         switch self {
@@ -19,6 +20,7 @@ public enum PlayMethod: String, Sendable {
         case .directStream: return "Direct Stream (remux)"
         case .transcode: return "Transcoding"
         case .offline: return "Downloaded"
+        case .fromMac: return "From Your Mac"
         }
     }
 }
@@ -169,6 +171,23 @@ public final class PlayerController {
             applyDefaultSubtitle(preferred: keepSubtitle)
             return
         }
+
+        // 2. Shared from the Mac, when the server isn't available.
+        #if os(iOS)
+        if Connectivity.shared.isOffline || client == nil, let remote = ShareClient.shared.streamURL(for: item.id) {
+            playMethod = .fromMac
+            let title = ShareClient.shared.titles[item.id]
+            mediaSource = title?.item.mediaSources?.first
+            audioTracks = mediaSource?.audioStreams ?? []
+            subtitleOptions = ShareClient.shared.subtitles(for: item.id)
+            let ext = (title?.fileExtension ?? "mp4").lowercased()
+            replaceItem(url: remote, startAt: startAt,
+                        useMPV: !["mp4", "m4v", "mov"].contains(ext) || settings.engine == .mpv || PlayerPreferences.shared.needsMPV)
+            if !usesMPV { loadLocalAudioTracks() }
+            applyDefaultSubtitle(preferred: keepSubtitle)
+            return
+        }
+        #endif
 
         guard let client, !Connectivity.shared.offlineMode else {
             errorMessage = Connectivity.shared.offlineMode
@@ -323,9 +342,19 @@ public final class PlayerController {
         }
     }
 
+    /// Items to play in order (a playlist). "Next" follows this list
+    /// instead of the show's episode order when the current item is in it.
+    public var queue: [BaseItem] = []
+
+    private var queuedNext: BaseItem? {
+        guard let i = queue.firstIndex(where: { $0.id == item.id }), i + 1 < queue.count else { return nil }
+        return queue[i + 1]
+    }
+
     private func loadExtras() async {
-        guard let client else {
-            nextEpisode = DownloadManager.shared.nextDownloadedEpisode(after: item)
+        if let q = queuedNext { nextEpisode = q }
+        guard let client, !Connectivity.shared.isOffline else {
+            if nextEpisode == nil { nextEpisode = OfflineCatalog.nextEpisode(after: item) }
             return
         }
         if let full = try? await client.item(item.id) {
@@ -337,7 +366,7 @@ public final class PlayerController {
             trickplay = TrickplayProvider(item: item, sourceId: src, client: client)
         }
         segments = (try? await client.mediaSegments(item.id)) ?? []
-        if item.isEpisode, let sid = item.seriesId {
+        if queuedNext == nil, item.isEpisode, let sid = item.seriesId {
             nextEpisode = try? await client.episode(after: item.id, seriesId: sid)
         }
     }
@@ -477,7 +506,7 @@ public final class PlayerController {
             selectedAudioIndex = index
             return
         }
-        if playMethod == .offline {
+        if playMethod == .offline || playMethod == .fromMac {
             selectLocalAudio(index)
             return
         }
@@ -527,7 +556,7 @@ public final class PlayerController {
     public func setBitrate(_ b: Bitrate) {
         guard b != streamBitrate else { return }
         streamBitrate = b
-        guard playMethod != .offline else { return }
+        guard playMethod != .offline, playMethod != .fromMac else { return }
         let t = currentTime
         Task { await load(startAt: t, audioIndex: selectedAudioIndex, subtitleIndex: burnedInSubtitle, keepSubtitle: currentTextSubtitle) }
     }
@@ -819,19 +848,14 @@ public final class PlayerController {
         r.positionTicks = currentTime.ticks
         r.isPaused = !isPlaying
         r.isMuted = isMuted
-        r.playMethod = (playMethod == .offline ? PlayMethod.directPlay : playMethod)?.rawValue
+        r.playMethod = (playMethod == .offline || playMethod == .fromMac ? PlayMethod.directPlay : playMethod)?.rawValue
         r.audioStreamIndex = selectedAudioIndex
         r.subtitleStreamIndex = selectedSubtitleIndex
         return r
     }
 
     private func reportProgress(force: Bool) async {
-        if force {
-            NowPlaying.update(self, force: true)
-            if currentTime > 0, duration > 0 {
-                TraktService.shared.scrobble(isPlaying ? .start : .pause, item: item, progress: currentTime / duration * 100)
-            }
-        }
+        if force { NowPlaying.update(self, force: true) }
         guard currentTime > 0 else { return }
         guard force || Date().timeIntervalSince(lastReport) > 10 else { return }
         lastReport = Date()
@@ -850,7 +874,6 @@ public final class PlayerController {
     }
 
     private func reportStopped() async {
-        if duration > 0 { TraktService.shared.scrobble(.stop, item: item, progress: currentTime / duration * 100) }
         DebugLog.write("[Player] stopped \(item.id) at \(Int(currentTime))s method=\(playMethod?.rawValue ?? "-") mpv=\(usesMPV)")
         let played = duration > 0 && currentTime / duration > 0.9
         DownloadManager.shared.notePosition(item.id, position: currentTime, played: played)

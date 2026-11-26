@@ -36,6 +36,9 @@ struct MacHomeView: View {
             }
         }
         .task { await library.loadHome() }
+        .onChange(of: library.libraries.count) { _, n in
+            if n > 0 && library.homeLoadedAt == nil { Task { await library.loadHome() } }
+        }
         .sheet(isPresented: $editing) { MacHomeEditor() }
     }
 
@@ -62,6 +65,10 @@ struct MacHomeView: View {
         case .custom:
             if let row = s.custom, ProStore.shared.isPro {
                 MacRail(title: row.title, items: library.customRows[row.id] ?? [], style: .poster)
+            }
+        case .playlists:
+            if !library.playlists.isEmpty {
+                MacRail(title: s.kind.title, items: library.playlists, style: .landscape)
             }
         case .unwatchedPicks: MacRail(title: s.kind.title, items: library.unwatchedPicks, style: .poster)
         case .favourites: MacRail(title: s.kind.title, items: library.favourites, style: .poster)
@@ -199,9 +206,10 @@ struct MacHero: View {
     var body: some View {
         let item = items[min(index, items.count - 1)]
         ZStack(alignment: .bottomLeading) {
-            ArtworkImage(item.imageURL(.backdrop, width: 2400), maxPixel: 2600)
+            Color.clear
+                .frame(minWidth: 0, maxWidth: .infinity)
                 .frame(height: 500)
-                .frame(maxWidth: .infinity)
+                .overlay { ArtworkImage(item.imageURL(.backdrop, width: 2400), maxPixel: 2600) }
                 .clipped()
                 .id(item.id)
                 .transition(.opacity)
@@ -358,12 +366,17 @@ struct MacCustomRowEditor: View {
     let save: (CustomRow) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var genres: [String] = []
+    @State private var playlists: [BaseItem] = []
     private let decades = [2020, 2010, 2000, 1990, 1980, 1970, 1960, 1950]
 
     var body: some View {
         VStack(spacing: 0) {
             Form {
                 TextField("Title", text: $row.title)
+                Picker("Source", selection: $row.playlistId) {
+                    Text("Filters").tag(String?.none)
+                    ForEach(playlists) { Text("Playlist: \($0.displayName)").tag(String?.some($0.id)) }
+                }
                 Toggle("Films", isOn: $row.showsFilms)
                 Toggle("TV Shows", isOn: $row.showsShows)
                 Picker("Library", selection: $row.libraryId) {
@@ -394,6 +407,7 @@ struct MacCustomRowEditor: View {
         .frame(width: 440, height: 520)
         .task {
             genres = (try? await Session.shared.client?.genres(parentId: row.libraryId, types: row.types)) ?? []
+            playlists = (try? await Session.shared.client?.playlists()) ?? []
         }
     }
 }

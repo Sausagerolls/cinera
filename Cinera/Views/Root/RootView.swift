@@ -19,7 +19,7 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.35), value: session.isAuthenticated)
         .fullScreenCover(item: $presenter.request) { req in
-            PlayerScreen(item: req.item, startAt: req.startAt)
+            PlayerScreen(item: req.item, startAt: req.startAt, queue: req.queue)
         }
         .onOpenURL { DeepLink.shared.handle(url: $0) }
         .onContinueUserActivity(CSSearchableItemActionType) { DeepLink.shared.handle(activity: $0) }
@@ -92,12 +92,15 @@ struct MainTabView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if connectivity.isOffline {
-                OfflineBanner().transition(.move(edge: .top).combined(with: .opacity))
+        // Small pill above the tab bar instead of a strip over the navigation
+        // bar's buttons (as in Bolera). Hidden in Offline Mode, which the user
+        // turned on themselves.
+        .overlay(alignment: .bottom) {
+            if connectivity.showsOfflineNotice {
+                OfflinePill().transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.3), value: connectivity.isOffline)
+        .animation(.easeInOut(duration: 0.25), value: connectivity.showsOfflineNotice)
         .onChange(of: DeepLink.shared.pendingOpen) { _, item in
             guard let item else { return }
             DeepLink.shared.pendingOpen = nil
@@ -135,10 +138,14 @@ struct TabStack<Content: View>: View {
     var body: some View {
         NavigationStack(path: path ?? $localPath) {
             content
+                .contentMargins(.bottom, Connectivity.shared.showsOfflineNotice ? 44 : 0, for: .scrollContent)
                 .background(CineraBackground())
                 .navigationDestination(for: BaseItem.self) { item in
                     ItemDetailView(item: item)
                         .zoomDestination(item.id, zoom)
+                }
+                .navigationDestination(for: PlaylistsRoute.self) { _ in
+                    PlaylistsView().background(CineraBackground())
                 }
                 .navigationDestination(for: LibraryLink.self) { link in
                     LibraryView(title: link.title, libraries: link.libraries, types: link.types)
@@ -156,23 +163,27 @@ struct LibraryLink: Hashable {
     let types: [ItemKind]
 }
 
-private struct OfflineBanner: View {
+/// Offline notice: a compact pill floating above the tab bar, so it never
+/// covers navigation or toolbar buttons.
+private struct OfflinePill: View {
+    @Environment(\.horizontalSizeClass) private var hSize
     var body: some View {
-        Button {
-            if Connectivity.shared.offlineMode { Connectivity.shared.offlineMode = false } else { Connectivity.shared.recheck() }
-        } label: {
-            HStack(spacing: 10) {
+        Button { Connectivity.shared.recheck() } label: {
+            HStack(spacing: 8) {
                 Image(systemName: "wifi.slash")
-                Text(Connectivity.shared.offlineMode ? "Offline Mode — showing downloads" : "Offline — showing downloads").lineLimit(1)
-                Spacer()
-                Image(systemName: "arrow.clockwise")
+                Text("Offline · Tap to Reconnect").lineLimit(1)
             }
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(.black)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .background(Color.orange)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color.orange.opacity(0.9), in: Capsule())
+            .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Offline. Tap to reconnect.")
+        .padding(.bottom, hSize == .compact ? 68 : 12)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 }

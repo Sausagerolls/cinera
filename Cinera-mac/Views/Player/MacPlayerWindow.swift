@@ -21,7 +21,9 @@ struct MacPlayerWindow: View {
     init(request: PlayRequest, onClose: (() -> Void)? = nil) {
         self.request = request
         self.onClose = onClose
-        _controller = State(initialValue: PlayerController(item: request.item))
+        let c = PlayerController(item: request.item)
+        c.queue = request.queue
+        _controller = State(initialValue: c)
     }
 
     var body: some View {

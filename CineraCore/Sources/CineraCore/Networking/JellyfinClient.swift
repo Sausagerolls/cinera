@@ -415,6 +415,16 @@ public struct JellyfinClient: Sendable {
         return created.id
     }
 
+    /// Video playlists (the hidden "Watchlist" one has its own page).
+    public func playlists() async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/Items", [
+            "userId": try uid, "includeItemTypes": "Playlist", "recursive": "true",
+            "sortBy": "SortName", "fields": "ChildCount,Overview,DateCreated,PrimaryImageAspectRatio",
+            "enableImageTypes": "Primary,Backdrop,Thumb", "imageTypeLimit": "1",
+        ])
+        return r.items.filter { $0.name != Watchlist.playlistName }
+    }
+
     public func playlistItems(_ id: String) async throws -> [BaseItem] {
         let r: ItemsResponse = try await get("/Playlists/\(id)/Items", [
             "userId": try uid, "fields": ItemFields.list,

@@ -16,8 +16,12 @@ struct CineraApp: App {
                 .preferredColorScheme(.dark)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { AppDelegate.scheduleSmartSync() }
+            if phase == .background {
+                AppDelegate.scheduleSmartSync()
+                ShareClient.shared.stop()
+            }
             if phase == .active {
+                ShareClient.shared.start()
                 Connectivity.shared.recheck()
                 Task {
                     await OfflineProgressQueue.shared.flush()
@@ -91,12 +95,19 @@ final class PlayerPresenter {
         let id = UUID()
         let item: BaseItem
         let startAt: TimeInterval?
+        var queue: [BaseItem] = []
     }
 
     var request: Request?
 
     func play(_ item: BaseItem, from start: TimeInterval? = nil) {
         request = Request(item: item, startAt: start)
+    }
+
+    /// Plays `items` in order starting at `index` (a playlist).
+    func play(queue items: [BaseItem], at index: Int = 0) {
+        guard items.indices.contains(index) else { return }
+        request = Request(item: items[index], startAt: nil, queue: items)
     }
 }
 

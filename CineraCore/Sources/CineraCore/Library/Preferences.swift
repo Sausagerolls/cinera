@@ -36,7 +36,7 @@ public final class LibraryVisibility {
 // MARK: - Home layout
 
 public enum HomeSectionKind: String, Codable, Sendable, CaseIterable {
-    case featured, continueWatching, nextUp, watchlist, latestMovies, latestEpisodes, unwatchedPicks, favourites, collections, downloads, library, custom
+    case featured, continueWatching, nextUp, watchlist, latestMovies, latestEpisodes, unwatchedPicks, favourites, collections, playlists, downloads, library, custom
 
     public var title: String {
         switch self {
@@ -45,6 +45,7 @@ public enum HomeSectionKind: String, Codable, Sendable, CaseIterable {
         case .nextUp: return "Next Up"
         case .watchlist: return "Watchlist"
         case .collections: return "Collections"
+        case .playlists: return "Playlists"
         case .latestMovies: return "Recently Added Films"
         case .latestEpisodes: return "New Episodes"
         case .unwatchedPicks: return "Something New to Watch"
@@ -62,6 +63,7 @@ public enum HomeSectionKind: String, Codable, Sendable, CaseIterable {
         case .nextUp: return "forward.end"
         case .watchlist: return "bookmark"
         case .collections: return "square.stack"
+        case .playlists: return "music.note.list"
         case .latestMovies: return "film"
         case .latestEpisodes: return "tv"
         case .unwatchedPicks: return "dice"
@@ -79,6 +81,7 @@ public enum HomeSectionKind: String, Codable, Sendable, CaseIterable {
         case .nextUp: return "The next episode of shows you're watching"
         case .watchlist: return "Things you've saved to watch later"
         case .collections: return "Film collections and box sets"
+        case .playlists: return "Your Jellyfin playlists"
         case .latestMovies: return "Newest films across your libraries"
         case .latestEpisodes: return "Newest episodes across your libraries"
         case .unwatchedPicks: return "Random films you haven't seen"
@@ -102,6 +105,8 @@ public struct CustomRow: Codable, Hashable, Sendable, Identifiable {
     public var resolution: ResolutionFilter = .any
     public var watch: WatchFilter = .all
     public var sort: SortOrder = .random
+    /// When set, the row shows this playlist (filters are ignored).
+    public var playlistId: String?
 
     public init(title: String) { self.title = title }
 
@@ -159,6 +164,7 @@ public final class HomeLayout {
         .init(kind: .unwatchedPicks, enabled: true),
         .init(kind: .favourites, enabled: true),
         .init(kind: .collections, enabled: false),
+        .init(kind: .playlists, enabled: false),
         .init(kind: .downloads, enabled: true),
     ]
 

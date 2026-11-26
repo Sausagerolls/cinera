@@ -70,8 +70,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSLocalNetworkUsageDescription: Cinera connects to your Jellyfin server on your local network.
-        NSBonjourServices: [_jellyfin._tcp]
+        NSLocalNetworkUsageDescription: Cinera connects to your Jellyfin server and to Cinera on your Mac over your local network.
+        NSBonjourServices: [_jellyfin._tcp, _cinera-share._tcp]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
@@ -104,6 +104,7 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
+        com.apple.security.network.server: true
         com.apple.security.files.user-selected.read-write: true
         com.apple.security.files.bookmarks.app-scope: true
         keychain-access-groups:
@@ -119,6 +120,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         LSApplicationCategoryType: public.app-category.entertainment
+        NSBonjourServices: [_cinera-share._tcp]
+        NSLocalNetworkUsageDescription: Cinera shares your downloads with Cinera on your iPhone and iPad over your local network.
         NSSupportsGroupActivities: true
         CFBundleURLTypes:
           - CFBundleURLName: com.giantmushroom.cinera

@@ -15,9 +15,12 @@ struct SeriesDetailView: View {
     @Environment(PlayerPresenter.self) private var presenter
     @Environment(\.horizontalSizeClass) private var hSize
 
-    init(seed: BaseItem, initialSeasonId: String? = nil) {
+    @State private var episodeSheet: BaseItem?
+
+    init(seed: BaseItem, initialSeasonId: String? = nil, focusEpisode: BaseItem? = nil) {
         _series = State(initialValue: seed)
-        _selectedSeason = State(initialValue: initialSeasonId)
+        _selectedSeason = State(initialValue: initialSeasonId ?? focusEpisode?.seasonId)
+        _episodeSheet = State(initialValue: focusEpisode)
     }
 
     private var regular: Bool { hSize == .regular }
@@ -60,6 +63,11 @@ struct SeriesDetailView: View {
         }
         .sheet(isPresented: $showPreset) { ShowPresetSheet(series: series) }
         .sheet(isPresented: $showPaywall) { PaywallView() }
+        .sheet(item: $episodeSheet) { ep in
+            EpisodeSheet(episode: ep, episodes: episodes) { episodeSheet = $0 }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .sheet(item: $syncSheet) { cfg in
             SyncSheet(series: series, seasons: seasons, config: cfg)
         }
@@ -189,7 +197,7 @@ struct SeriesDetailView: View {
             }
             LazyVStack(spacing: 6) {
                 ForEach(episodes) { ep in
-                    EpisodeRow(episode: ep) { presenter.play(ep) }
+                    EpisodeRow(episode: ep, play: { presenter.play(ep) }, showDetails: { episodeSheet = ep })
                 }
             }
         }
@@ -231,9 +239,8 @@ struct SeriesDetailView: View {
     }
 
     private func loadOffline() {
-        let dl = DownloadManager.shared
-        if let c = dl.containers[series.id] { series = c }
-        let eps = dl.episodes(forSeries: series.id).filter(\.isComplete).map(\.item)
+        if let c = OfflineCatalog.container(series.id) { series = c }
+        let eps = OfflineCatalog.episodes(forSeries: series.id)
         var seen = Set<String>()
         seasons = eps.compactMap { e -> BaseItem? in
             guard let id = e.seasonId, seen.insert(id).inserted else { return nil }
@@ -248,15 +255,17 @@ struct SeriesDetailView: View {
 }
 
 /// An episode: still, title, synopsis, progress and download state.
+/// An episode: thumbnail plays; title and synopsis open its details.
 struct EpisodeRow: View {
     let episode: BaseItem
     let play: () -> Void
+    let showDetails: () -> Void
     @Environment(\.horizontalSizeClass) private var hSize
 
     var body: some View {
         let width: CGFloat = hSize == .regular ? 220 : 148
-        Button(action: play) {
-            HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: 14) {
+            Button(action: play) {
                 ArtworkImage(episode.episodeStillURL(width: 600), placeholderIcon: "tv", maxPixel: 600)
                     .frame(width: width, height: width * 9 / 16)
                     .overlay(alignment: .bottom) {
@@ -265,6 +274,11 @@ struct EpisodeRow: View {
                     .overlay { PlayGlyph().scaleEffect(0.8).opacity(0.9) }
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.cineraStroke, lineWidth: 0.5))
+            }
+            .buttonStyle(PressScaleStyle())
+            .accessibilityLabel("Play \(episode.displayName)")
+
+            Button(action: showDetails) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(episode.indexNumber.map { "\($0). " } ?? "")
@@ -286,15 +300,129 @@ struct EpisodeRow: View {
                     }
                 }
                 .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows episode details")
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
         .contextMenu {
-            NavigationLink(value: episode) { Label("Episode Details", systemImage: "info.circle") }
+            Button(action: showDetails) { Label("Episode Details", systemImage: "info.circle") }
             ItemMenu(item: episode)
         }
+    }
+}
+
+/// Episode details as a sheet over the show page.
+struct EpisodeSheet: View {
+    let episode: BaseItem
+    let episodes: [BaseItem]
+    let select: (BaseItem) -> Void
+    @State private var full: BaseItem?
+    @Environment(PlayerPresenter.self) private var presenter
+    @Environment(\.dismiss) private var dismiss
+
+    private var item: BaseItem { full?.id == episode.id ? full! : episode }
+    private var index: Int? { episodes.firstIndex { $0.id == episode.id } }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Button { play(item) } label: {
+                        Color.clear.aspectRatio(16 / 9, contentMode: .fit)
+                            .overlay { ArtworkImage(item.episodeStillURL(width: 900), placeholderIcon: "tv", maxPixel: 900) }
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(alignment: .bottom) { if let p = item.progress { WatchProgressBar(p).padding(10) } }
+                            .overlay { PlayGlyph().scaleEffect(1.3) }
+                    }
+                    .buttonStyle(PressScaleStyle())
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.episodeCode ?? "").font(.caption.weight(.semibold)).foregroundStyle(Color.cineraAccent)
+                        Text(item.displayName).font(.title2.weight(.bold))
+                        Text([Fmt.airDate(item.premiereDate), Fmt.runtime(item.runtime), item.officialRating].compactMap { $0 }.joined(separator: "  ·  "))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+
+                    PrimaryButton(title: item.progress != nil ? "Resume" : "Play", icon: "play.fill") {
+                        play(item)
+                    }
+                    if let rem = Fmt.remaining(item) {
+                        HStack(spacing: 10) {
+                            WatchProgressBar(item.progress ?? 0)
+                            Text(rem).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    HStack(spacing: 18) {
+                        if item.progress != nil {
+                            ActionCircle(icon: "arrow.counterclockwise", label: "Restart") { play(item, from: 0) }
+                        }
+                        DownloadActionCircle(item: item)
+                        ActionCircle(icon: item.isPlayed ? "checkmark.circle.fill" : "checkmark.circle",
+                                     label: item.isPlayed ? "Watched" : "Unwatched", active: item.isPlayed) {
+                            Task { if await LibraryStore.shared.setPlayed(item, !item.isPlayed) { await load() } }
+                        }
+                        .disabled(Connectivity.shared.isOffline)
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    if !item.qualityBadges.isEmpty {
+                        HStack(spacing: 6) { ForEach(item.qualityBadges, id: \.self) { QualityBadge($0) } }
+                    }
+                    if let o = item.overview { Text(o).font(.subheadline).foregroundStyle(.secondary) }
+
+                    let chapters = item.chapters ?? []
+                    if chapters.count > 1 {
+                        Text("Chapters").font(.headline).padding(.top, 4)
+                        ForEach(Array(chapters.enumerated()), id: \.offset) { i, ch in
+                            let start = Double(ch.startPositionTicks ?? 0) / 10_000_000
+                            Button { play(item, from: start) } label: {
+                                HStack {
+                                    Text(ch.name ?? "Chapter \(i + 1)").lineLimit(1)
+                                    Spacer()
+                                    Text(Fmt.clock(start)).monospacedDigit().foregroundStyle(.secondary)
+                                }
+                                .font(.subheadline)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button { if let i = index, i > 0 { select(episodes[i - 1]) } } label: { Image(systemName: "chevron.left") }
+                        .disabled((index ?? 0) == 0)
+                    Button { if let i = index, i + 1 < episodes.count { select(episodes[i + 1]) } } label: { Image(systemName: "chevron.right") }
+                        .disabled(index.map { $0 + 1 >= episodes.count } ?? true)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                }
+            }
+            .task(id: episode.id) { await load() }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    /// Closes the sheet first: the player can't present over a closing sheet.
+    private func play(_ item: BaseItem, from start: TimeInterval? = nil) {
+        dismiss()
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            presenter.play(item, from: start)
+        }
+    }
+
+    private func load() async {
+        guard let client = Session.shared.client, !Connectivity.shared.isOffline,
+              let f = try? await client.item(episode.id) else { return }
+        full = f
     }
 }

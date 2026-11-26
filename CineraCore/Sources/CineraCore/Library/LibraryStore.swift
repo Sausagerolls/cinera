@@ -54,6 +54,7 @@ public final class LibraryStore {
     public private(set) var latestByLibrary: [String: [BaseItem]] = [:]
     public private(set) var collections: [BaseItem] = []
     public private(set) var customRows: [String: [BaseItem]] = [:]
+    public private(set) var playlists: [BaseItem] = []
     public private(set) var homeLoadedAt: Date?
 
     /// Bumped when an item's watched/favourite state changes so open views refresh.
@@ -82,8 +83,15 @@ public final class LibraryStore {
             }
             lastError = nil
         } catch {
+            // A view rebuilding cancels its task; that's not a server error.
+            if Self.isCancellation(error) { return }
             lastError = error.localizedDescription
+            DebugLog.write("[Library] views failed: \(error.localizedDescription)")
         }
+    }
+
+    static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
     // MARK: Home
@@ -96,13 +104,29 @@ public final class LibraryStore {
         var out: [String: [BaseItem]] = [:]
         for s in HomeLayout.shared.sections where s.enabled {
             guard let row = s.custom else { continue }
-            out[row.id] = (try? await client.items(row.query).items) ?? []
+            if let pid = row.playlistId {
+                out[row.id] = (try? await client.playlistItems(pid)) ?? []
+            } else {
+                out[row.id] = (try? await client.items(row.query).items) ?? []
+            }
         }
         customRows = out
     }
 
+    @ObservationIgnored private var homeTask: Task<Void, Never>?
+
+    /// Loads the home rows. Runs detached from the calling view, so a view
+    /// rebuilding mid-load can't cancel it, and concurrent calls share one load.
     public func loadHome(force: Bool = false) async {
-        guard let client = Session.shared.client else { return }
+        if let running = homeTask { await running.value; if !force { return } }
+        let task = Task { await performLoadHome(force: force) }
+        homeTask = task
+        await task.value
+        homeTask = nil
+    }
+
+    private func performLoadHome(force: Bool) async {
+        guard let client = Session.shared.client else { DebugLog.write("[Home] no client"); return }
         if !force, let t = homeLoadedAt, Date().timeIntervalSince(t) < 60 { return }
         isLoading = true
         defer { isLoading = false }
@@ -139,6 +163,7 @@ public final class LibraryStore {
         cq.limit = 40
         collections = (try? await client.items(cq).items) ?? []
         await Watchlist.shared.load()
+        playlists = (try? await client.playlists()) ?? []
         await loadCustomRows()
 
         // Hero: recent films and shows that have backdrop art.
@@ -146,8 +171,15 @@ public final class LibraryStore {
             .filter { $0.backdropImageTags?.isEmpty == false || $0.parentBackdropImageTags?.isEmpty == false }
         var seen = Set<String>()
         featured = Array(heroPool.filter { seen.insert($0.seriesId ?? $0.id).inserted }.prefix(8))
+        // Interrupted (the view was rebuilt): don't record this empty result
+        // as loaded, so the next attempt runs straight away.
+        if Task.isCancelled || libraries.isEmpty {
+            DebugLog.write("[Home] load interrupted, will retry")
+            return
+        }
         homeLoadedAt = Date()
         lastError = nil
+        DebugLog.write("[Home] libs=\(libraries.count) visible=\(visibleLibraries.count) featured=\(featured.count) resume=\(continueWatching.count) next=\(nextUp.count) movies=\(latestMovies.count) eps=\(latestEpisodes.count) picks=\(unwatchedPicks.count)")
         SpotlightIndex.index(continueWatching + nextUp + latestMovies + unwatchedPicks + favourites)
     }
 
@@ -211,6 +243,7 @@ public final class LibraryStore {
         latestMovies = []; latestEpisodes = []; favourites = []; unwatchedPicks = []
         latestByLibrary = [:]
         collections = []
+        playlists = []
         homeLoadedAt = nil
         Watchlist.shared.reset()
     }
@@ -342,10 +375,8 @@ public final class LibraryBrowser {
     private func loadDownloaded() {
         let dl = DownloadManager.shared
         var list: [BaseItem] = []
-        if types.contains(.movie) || types.contains(.video) {
-            list += dl.downloadedMovies.filter(\.isComplete).map(\.item)
-        }
-        if types.contains(.series) { list += dl.downloadedSeries }
+        if types.contains(.movie) || types.contains(.video) { list += OfflineCatalog.movies }
+        if types.contains(.series) { list += OfflineCatalog.series }
         if let genre { list = list.filter { $0.genres?.contains(genre) ?? false } }
         if let decade { list = list.filter { ($0.productionYear ?? 0) >= decade && ($0.productionYear ?? 0) < decade + 10 } }
         if let rating { list = list.filter { $0.officialRating == rating } }
@@ -364,7 +395,8 @@ public final class LibraryBrowser {
         }
         items = sortLocally(list)
         total = items.count
-        let all = dl.downloadedMovies.map(\.item) + dl.downloadedSeries
+        let all = OfflineCatalog.movies + OfflineCatalog.series
+        _ = dl
         genres = Array(Set(all.flatMap { $0.genres ?? [] })).sorted()
         ratings = Array(Set(all.compactMap(\.officialRating))).sorted()
         error = nil

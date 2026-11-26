@@ -29,12 +29,27 @@ public final class DownloadManager {
     @ObservationIgnored private lazy var session: URLSession = {
         let cfg = URLSessionConfiguration.background(withIdentifier: "com.giantmushroom.cinera.downloads")
         cfg.isDiscretionary = false
+        cfg.allowsCellularAccess = true
+        #if os(iOS)
         cfg.sessionSendsLaunchEvents = true
+        #endif
         cfg.httpMaximumConnectionsPerHost = 4
         cfg.timeoutIntervalForResource = 60 * 60 * 24
         return URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
     }()
+    /// Fallback session used when a background transfer hasn't produced a
+    /// byte after a while (seen with on-the-fly conversions). Only runs while
+    /// the app is open.
+    @ObservationIgnored private lazy var foregroundSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 120
+        cfg.timeoutIntervalForResource = 60 * 60 * 24
+        return URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+    }()
     @ObservationIgnored private var tasks: [String: URLSessionDownloadTask] = [:]
+    @ObservationIgnored private var startedAt: [String: Date] = [:]
+    @ObservationIgnored private var usingForeground: Set<String> = []
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
     // MARK: Paths
@@ -100,11 +115,16 @@ public final class DownloadManager {
             }
             Task { @MainActor in
                 guard let self else { return }
-                for (id, t) in ids { self.tasks[id] = t }
+                for (id, t) in ids {
+                    self.tasks[id] = t
+                    self.startedAt[id] = Date()
+                    DebugLog.write("[Download] reattached \(id) state=\(t.state.rawValue) received=\(t.countOfBytesReceived)")
+                }
                 for (id, r) in self.records where r.state.isActive && self.tasks[id] == nil {
                     self.records[id]?.state = .queued
                 }
                 self.pump()
+                if !self.activeDownloads.isEmpty { self.startWatchdog() }
             }
         }
     }
@@ -218,6 +238,24 @@ public final class DownloadManager {
         if played, let sid = records[id]!.seriesId, rules[sid]?.deleteWatched == true {
             Task { await applyRules() }
         }
+    }
+
+    // MARK: Sharing
+
+    /// What the Mac serves to the iPhone (completed titles only).
+    public func shareSnapshot() -> MediaShare.Library {
+        let done = records.values.filter { $0.isComplete && localFile(for: $0.id) != nil }
+        let titles = done.map { r in
+            MediaShare.Title(item: r.item, fileExtension: (r.fileName as NSString?)?.pathExtension ?? "mp4",
+                             subtitles: r.subtitles, artwork: Array(r.artwork.keys))
+        }
+        let seriesIds = Set(done.compactMap(\.seriesId))
+        var host = "Mac"
+        #if os(macOS)
+        host = Host.current().localizedName ?? "Mac"
+        #endif
+        return MediaShare.Library(name: host, titles: titles,
+                                  containers: seriesIds.compactMap { containers[$0] })
     }
 
     // MARK: Enqueue
@@ -442,12 +480,14 @@ public final class DownloadManager {
             let (url, ext, expected) = try await resolveSource(record, client: client)
             var req = URLRequest(url: url)
             req.setValue(client.authHeader, forHTTPHeaderField: "Authorization")
-            req.allowsExpensiveNetworkAccess = allowCellular
-            req.allowsConstrainedNetworkAccess = allowCellular
-            let task = session.downloadTask(with: req)
+            req.allowsCellularAccess = allowCellular
+            let foreground = usingForeground.contains(id)
+            let task = (foreground ? foregroundSession : session).downloadTask(with: req)
             task.taskDescription = id
-            task.countOfBytesClientExpectsToReceive = expected
             tasks[id] = task
+            startedAt[id] = Date()
+            DebugLog.write("[Download] start \(id) \(ext) quality=\(record.quality.rawValue) \(foreground ? "foreground" : "background")")
+            startWatchdog()
             records[id]?.fileName = "\(id).\(ext)"
             records[id]?.bytesExpected = expected
             records[id]?.state = .downloading
@@ -467,7 +507,9 @@ public final class DownloadManager {
         let bitrate = r.quality == .original ? 120_000_000 : r.quality.rawValue
         // With mpv available, originals keep their container (MKV etc.).
         let keepAny = r.quality == .original && PlaybackSettings.shared.engine != .native
-        var req = JellyfinClient.PlaybackInfoRequest(deviceProfile: DeviceProfile.make(bitrate: bitrate, purpose: keepAny ? .downloadAny : .download))
+        var req = JellyfinClient.PlaybackInfoRequest(deviceProfile: DeviceProfile.make(
+            bitrate: bitrate, purpose: keepAny ? .downloadAny : .download,
+            maxWidth: r.quality.maxWidth, stereo: r.quality.stereo))
         req.maxStreamingBitrate = bitrate
         req.autoOpenLiveStream = false
         let info = try await client.playbackInfo(r.item.id, req)
@@ -532,11 +574,42 @@ public final class DownloadManager {
         return name
     }
 
+    /// Restarts transfers that are stuck at zero bytes on the normal
+    /// (foreground) session, and logs why.
+    private func startWatchdog() {
+        guard watchdog == nil else { return }
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                guard let self else { return }
+                let stuck = self.records.values.filter { r in
+                    r.state == .downloading && r.bytesWritten == 0 && !self.usingForeground.contains(r.id)
+                        && (self.startedAt[r.id].map { Date().timeIntervalSince($0) > 40 } ?? false)
+                }
+                for r in stuck {
+                    DebugLog.write("[Download] \(r.id) stuck at 0 bytes, retrying on foreground session")
+                    self.tasks[r.id]?.cancel()
+                    self.tasks[r.id] = nil
+                    self.usingForeground.insert(r.id)
+                    self.records[r.id]?.state = .queued
+                }
+                if !stuck.isEmpty { self.pump() }
+                if self.activeDownloads.isEmpty { self.watchdog = nil; return }
+            }
+        }
+    }
+
+    fileprivate func waiting(id: String) {
+        DebugLog.write("[Download] \(id) waiting for connectivity")
+        records[id]?.waitingForNetwork = true
+    }
+
     // MARK: Delegate callbacks
 
     fileprivate func progress(id: String, written: Int64, expected: Int64) {
         guard records[id] != nil else { return }
         let total = expected > 0 ? expected : records[id]!.bytesExpected
+        records[id]?.waitingForNetwork = false
         records[id]?.bytesWritten = written
         if expected > 0 { records[id]?.bytesExpected = expected }
         records[id]?.progress = total > 0 ? min(Double(written) / Double(total), 0.99) : 0
@@ -544,6 +617,9 @@ public final class DownloadManager {
 
     fileprivate func finished(id: String, staged: URL?, status: Int, error: String?) {
         tasks[id] = nil
+        startedAt[id] = nil
+        usingForeground.remove(id)
+        DebugLog.write("[Download] finished \(id) status=\(status) error=\(error ?? "-")")
         guard records[id] != nil else {
             if let staged { try? FileManager.default.removeItem(at: staged) }
             return
@@ -563,7 +639,7 @@ public final class DownloadManager {
             }
         } else if let staged {
             try? FileManager.default.removeItem(at: staged)
-            records[id]?.state = .failed("Server error \(status)")
+            records[id]?.state = .failed(status == 403 ? "Your Jellyfin account isn't allowed to download (403)." : "Server error \(status)")
         } else if records[id]?.state != .paused {
             records[id]?.state = .failed(error ?? "Download failed")
         }
@@ -614,6 +690,11 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
         Task { @MainActor in
             DownloadManager.shared.finished(id: id, staged: nil, status: 0, error: message)
         }
+    }
+
+    func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) {
+        guard let id = task.taskDescription else { return }
+        Task { @MainActor in DownloadManager.shared.waiting(id: id) }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

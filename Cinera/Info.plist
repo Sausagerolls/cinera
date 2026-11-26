@@ -49,9 +49,10 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_jellyfin._tcp</string>
+		<string>_cinera-share._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Cinera connects to your Jellyfin server on your local network.</string>
+	<string>Cinera connects to your Jellyfin server and to Cinera on your Mac over your local network.</string>
 	<key>NSSupportsGroupActivities</key>
 	<true/>
 	<key>NSUserActivityTypes</key>

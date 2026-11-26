@@ -63,4 +63,3 @@ Tools/
 # Marketing site — deployed separately, not part of the app
 marketing/
 AUDIT-*.md
-CineraCore/Sources/CineraCore/Services/TraktSecrets.swift

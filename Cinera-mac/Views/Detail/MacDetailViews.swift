@@ -5,9 +5,14 @@ struct MacItemDetail: View {
     let item: BaseItem
     var body: some View {
         switch item.type {
+        case .episode where item.seriesId != nil:
+            // Episodes open on their show's page, details beside the list.
+            MacSeriesDetail(seed: BaseItem(id: item.seriesId!, name: item.seriesName, type: .series),
+                            initialSeason: item.seasonId, focusEpisode: item)
         case .series: MacSeriesDetail(seed: item)
         case .person: MacPersonDetail(person: item)
         case .boxSet: MacCollectionDetail(seed: item)
+        case .playlist: MacPlaylistDetail(playlist: item)
         case .season:
             if let sid = item.seriesId {
                 MacSeriesDetail(seed: BaseItem(id: sid, name: item.seriesName, type: .series), initialSeason: item.id)
@@ -27,9 +32,12 @@ struct MacDetailHeader<Info: View, Actions: View>: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            ArtworkImage(item.imageURL(.backdrop, width: 2400), maxPixel: 2600)
+            // A clear box sized by the layout, with the picture filling it, so
+            // the banner never forces the page wider than the window.
+            Color.clear
+                .frame(minWidth: 0, maxWidth: .infinity)
                 .frame(height: 540)
-                .frame(maxWidth: .infinity)
+                .overlay { ArtworkImage(item.imageURL(.backdrop, width: 2400), maxPixel: 2600) }
                 .clipped()
             LinearGradient(stops: [.init(color: .clear, location: 0.25), .init(color: Color.cineraBase, location: 1)],
                            startPoint: .top, endPoint: .bottom)
@@ -279,16 +287,19 @@ struct MacSeriesDetail: View {
     @State private var sync: SyncSheetSeed?
     @State private var showPreset = false
     @State private var paywall = false
+    @State private var selectedEpisode: BaseItem?
     @Environment(\.play) private var play
 
-    init(seed: BaseItem, initialSeason: String? = nil) {
+    init(seed: BaseItem, initialSeason: String? = nil, focusEpisode: BaseItem? = nil) {
         _series = State(initialValue: seed)
-        _season = State(initialValue: initialSeason)
+        _season = State(initialValue: initialSeason ?? focusEpisode?.seasonId)
+        _selectedEpisode = State(initialValue: focusEpisode)
     }
 
     private var offline: Bool { Connectivity.shared.isOffline }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 MacDetailHeader(item: series) {
@@ -346,7 +357,12 @@ struct MacSeriesDetail: View {
 
                 MacExtras(item: series)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 22, alignment: .top)], spacing: 26) {
-                    ForEach(episodes) { e in MacEpisodeCard(episode: e) }
+                    ForEach(episodes) { e in
+                        MacEpisodeCard(episode: e, selected: selectedEpisode?.id == e.id) {
+                            withAnimation(.snappy) { selectedEpisode = e }
+                        }
+                        .id(e.id)
+                    }
                 }
                 .padding(.horizontal, 40)
                 .animation(.easeInOut(duration: 0.2), value: episodes.map(\.id))
@@ -356,9 +372,36 @@ struct MacSeriesDetail: View {
             }
             .padding(.bottom, 40)
         }
+        .contentMargins(.trailing, selectedEpisode == nil ? 0 : MacEpisodeInspector.width, for: .scrollContent)
+        .onChange(of: episodes.map(\.id)) { _, ids in
+            // Arriving from an episode elsewhere: bring it into view.
+            if let id = selectedEpisode?.id, ids.contains(id) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    withAnimation(.easeInOut) { proxy.scrollTo(id, anchor: .center) }
+                }
+            }
+        }
+        }
         .ignoresSafeArea(edges: .top)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbarScrim()
+        // Episode details slide over the right of the show page. (The system
+        // inspector column widened the window past the screen edge instead
+        // of narrowing the page.)
+        .overlay(alignment: .trailing) {
+            if let ep = selectedEpisode {
+                MacEpisodeInspector(episode: ep, episodes: episodes) { next in
+                    withAnimation(.snappy) { selectedEpisode = next }
+                }
+                .frame(width: MacEpisodeInspector.width)
+                .frame(maxHeight: .infinity)
+                .background(.regularMaterial)
+                .overlay(alignment: .leading) { Rectangle().fill(Color.cineraStroke).frame(width: 1) }
+                .shadow(color: .black.opacity(0.35), radius: 20, x: -6)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.3), value: selectedEpisode?.id)
         .navigationTitle(series.displayName)
         .task(id: series.id) { await load() }
         .onChange(of: season) { _, _ in Task { await loadEpisodes() } }
@@ -387,7 +430,10 @@ struct MacSeriesDetail: View {
     private func loadEpisodes() async {
         guard !offline else { loadOffline(); return }
         guard let client = Session.shared.client, let sid = season else { return }
-        let eps = (try? await client.episodes(seriesId: series.id, seasonId: sid)) ?? []
+        let eps: [BaseItem]
+        do { eps = try await client.episodes(seriesId: series.id, seasonId: sid) }
+        catch { DebugLog.write("[Series] episodes failed \(series.id) season=\(sid): \(error)"); eps = [] }
+        DebugLog.write("[Series] \(series.id) season=\(sid) episodes=\(eps.count) current=\(season ?? "-")")
         if season == sid { episodes = eps }
         nextUp = (try? await client.nextUp(seriesId: series.id, limit: 1))?.first
     }
@@ -414,14 +460,17 @@ struct SyncSheetSeed: Identifiable {
 
 struct MacEpisodeCard: View {
     let episode: BaseItem
+    var selected = false
+    let showDetails: () -> Void
     @Environment(\.play) private var play
     @State private var hover = false
+    @State private var captionHover = false
 
     var body: some View {
-        Button { play(episode) } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                // Fixed 16:9 tile whatever shape the picture is (some episodes
-                // only have a poster or backdrop), so the grid stays aligned.
+        VStack(alignment: .leading, spacing: 8) {
+            // Picture plays. Fixed 16:9 tile whatever shape the picture is
+            // (some episodes only have a poster or backdrop).
+            Button { play(episode) } label: {
                 Color.clear
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .overlay { ArtworkImage(episode.episodeStillURL(width: 800), placeholderIcon: "tv", maxPixel: 800) }
@@ -438,29 +487,162 @@ struct MacEpisodeCard: View {
                         .padding(8)
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.cineraStroke, lineWidth: 0.5))
-                HStack(alignment: .firstTextBaseline) {
-                    Text("\(episode.indexNumber.map { "\($0). " } ?? "")\(episode.displayName)")
-                        .font(.headline).lineLimit(1)
-                    Spacer()
-                    Text(Fmt.runtime(episode.runtime) ?? "").font(.caption).foregroundStyle(.secondary)
-                }
-                Text(episode.overview ?? " ")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .lineLimit(3, reservesSpace: true)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(selected ? Color.cineraAccent : Color.cineraStroke, lineWidth: selected ? 3 : 0.5))
+                    .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help("Play")
+            .onHover { hover = $0 }
+
+            // Text opens the episode's details beside the episode list.
+            Button(action: showDetails) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("\(episode.indexNumber.map { "\($0). " } ?? "")\(episode.displayName)")
+                            .font(.headline).lineLimit(1)
+                            .underline(captionHover)
+                            .foregroundStyle(selected ? Color.cineraAccent : .primary)
+                        Spacer()
+                        Text(Fmt.runtime(episode.runtime) ?? "").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(episode.overview ?? " ")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(3, reservesSpace: true)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Episode Details")
+            .onHover { h in
+                captionHover = h
+                if h { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
         }
-        .buttonStyle(.plain)
         .scaleEffect(hover ? 1.02 : 1)
         .animation(.spring(duration: 0.3), value: hover)
-        .onHover { hover = $0 }
         .contextMenu {
-            NavigationLink("Episode Details", value: episode)
+            Button("Episode Details", action: showDetails)
             MacItemMenu(item: episode)
         }
+    }
+}
+
+/// Episode details in a side panel on the show page, so you never leave the
+/// show to read about one episode.
+struct MacEpisodeInspector: View {
+    static let width: CGFloat = 360
+    let episode: BaseItem
+    let episodes: [BaseItem]
+    let select: (BaseItem?) -> Void
+    @State private var full: BaseItem?
+    @Environment(\.play) private var play
+
+    private var item: BaseItem { full?.id == episode.id ? full! : episode }
+    private var index: Int? { episodes.firstIndex { $0.id == episode.id } }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Button { if let i = index, i > 0 { select(episodes[i - 1]) } } label: { Image(systemName: "chevron.left") }
+                        .disabled((index ?? 0) == 0)
+                        .help("Previous Episode")
+                    Button { if let i = index, i + 1 < episodes.count { select(episodes[i + 1]) } } label: { Image(systemName: "chevron.right") }
+                        .disabled(index.map { $0 + 1 >= episodes.count } ?? true)
+                        .help("Next Episode")
+                    Spacer()
+                    Button { select(nil) } label: { Image(systemName: "xmark") }.help("Close")
+                        .keyboardShortcut(.cancelAction)
+                }
+                .buttonStyle(.borderless)
+                .font(.headline)
+
+                Button { play(item) } label: {
+                    Color.clear.aspectRatio(16 / 9, contentMode: .fit)
+                        .overlay { ArtworkImage(item.episodeStillURL(width: 900), placeholderIcon: "tv", maxPixel: 900) }
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(alignment: .bottom) { if let p = item.progress { WatchProgressBar(p).padding(8) } }
+                        .overlay { MacPlayGlyph() }
+                }
+                .buttonStyle(.plain)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.episodeCode ?? "").font(.caption.weight(.semibold)).foregroundStyle(Color.cineraAccent)
+                    Text(item.displayName).font(.title2.weight(.bold)).fixedSize(horizontal: false, vertical: true)
+                    Text([Fmt.airDate(item.premiereDate), Fmt.runtime(item.runtime), item.officialRating].compactMap { $0 }.joined(separator: "  ·  "))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 10) {
+                    MacPlayButton(title: item.progress != nil ? "Resume" : "Play") { play(item) }
+                    if item.progress != nil {
+                        MacRoundButton(icon: "arrow.counterclockwise", help: "Play from Beginning") { play(item, from: 0) }
+                    }
+                    MacDownloadButton(item: item)
+                    MacRoundButton(icon: item.isPlayed ? "checkmark.circle.fill" : "checkmark.circle",
+                                   help: item.isPlayed ? "Mark Unwatched" : "Mark Watched", active: item.isPlayed) {
+                        Task { if await LibraryStore.shared.setPlayed(item, !item.isPlayed) { await load() } }
+                    }
+                    .disabled(Connectivity.shared.isOffline)
+                }
+                if let rem = Fmt.remaining(item) { Text(rem).font(.caption).foregroundStyle(.secondary) }
+
+                if !item.qualityBadges.isEmpty {
+                    HStack(spacing: 6) { ForEach(item.qualityBadges, id: \.self) { QualityBadge($0) } }
+                }
+                if let o = item.overview {
+                    Text(o).foregroundStyle(.secondary).lineSpacing(3).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                let chapters = item.chapters ?? []
+                if chapters.count > 1 {
+                    Text("Chapters").font(.headline).padding(.top, 6)
+                    ForEach(Array(chapters.enumerated()), id: \.offset) { i, ch in
+                        let start = Double(ch.startPositionTicks ?? 0) / 10_000_000
+                        Button { play(item, from: start) } label: {
+                            HStack {
+                                Text(ch.name ?? "Chapter \(i + 1)").lineLimit(1)
+                                Spacer()
+                                Text(Fmt.clock(start)).monospacedDigit().foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                let guests = (item.people ?? []).filter { $0.type == "GuestStar" || $0.type == "Actor" }.prefix(8)
+                if !guests.isEmpty {
+                    Text("Cast").font(.headline).padding(.top, 6)
+                    ForEach(Array(guests)) { p in
+                        NavigationLink(value: BaseItem(person: p)) {
+                            HStack(spacing: 10) {
+                                ArtworkImage(Session.shared.client?.personImageURL(p), placeholderIcon: "person.fill", maxPixel: 120)
+                                    .frame(width: 32, height: 32).clipShape(Circle())
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(p.name ?? "").font(.callout)
+                                    Text(p.role ?? "").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(18)
+            .padding(.top, 44)
+        }
+        .task(id: episode.id) { await load() }
+    }
+
+    private func load() async {
+        guard let client = Session.shared.client, !Connectivity.shared.isOffline,
+              let f = try? await client.item(episode.id) else { return }
+        full = f
     }
 }
 
@@ -857,4 +1039,104 @@ struct MacShowPresetSheet: View {
 enum MacLanguages {
     static let list: [(String, String)] = ["eng", "spa", "fra", "deu", "ita", "por", "nld", "swe", "nor", "dan", "fin", "pol", "rus", "jpn", "kor", "chi", "hin", "ara", "tur"]
         .map { ($0, Locale.current.localizedString(forLanguageCode: $0) ?? $0) }.sorted { $0.1 < $1.1 }
+}
+
+// MARK: - Playlists
+
+struct MacPlaylistsView: View {
+    @State private var playlists: [BaseItem] = []
+    @State private var loaded = false
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 22, alignment: .top)], spacing: 26) {
+                ForEach(playlists) { p in
+                    NavigationLink(value: p) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Color.clear.aspectRatio(16 / 9, contentMode: .fit)
+                                .overlay {
+                                    ArtworkImage(p.imageURL(.primary, width: 700) ?? p.imageURL(.backdrop, width: 700),
+                                                 placeholderIcon: "music.note.list", maxPixel: 700)
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            Text(p.displayName).font(.headline).lineLimit(1)
+                            Text("\(p.childCount ?? 0) items").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .hoverLift(1.03)
+                }
+            }
+            .padding(32)
+            if loaded && playlists.isEmpty {
+                ContentUnavailableView("No Playlists", systemImage: "music.note.list",
+                                       description: Text("Playlists you make in Jellyfin appear here."))
+                    .padding(.top, 80)
+            }
+        }
+        .navigationTitle("Playlists")
+        .task {
+            playlists = (try? await Session.shared.client?.playlists()) ?? []
+            loaded = true
+        }
+    }
+}
+
+struct MacPlaylistDetail: View {
+    let playlist: BaseItem
+    @State private var items: [BaseItem] = []
+    @Environment(\.play) private var play
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(playlist.displayName).font(.system(size: 36, weight: .bold, design: .serif))
+                    Text("\(items.count) items · \(Fmt.runtime(items.compactMap(\.runtime).reduce(0, +)) ?? "")").foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        MacPlayButton(title: "Play") { play.queue(items) }
+                        Button { play.queue(items.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle") }
+                            .controlSize(.large)
+                    }
+                    .disabled(items.isEmpty)
+                }
+                VStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                        MacPlaylistRow(index: i + 1, item: item) { play.queue(items, at: i) }
+                        Divider().opacity(0.4)
+                    }
+                }
+            }
+            .padding(40)
+        }
+        .navigationTitle(playlist.displayName)
+        .task { items = (try? await Session.shared.client?.playlistItems(playlist.id)) ?? [] }
+    }
+}
+
+private struct MacPlaylistRow: View {
+    let index: Int
+    let item: BaseItem
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        HStack(spacing: 14) {
+            Text("\(index)").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 28, alignment: .trailing)
+            Button(action: action) {
+                Color.clear.frame(width: 128, height: 72)
+                    .overlay { ArtworkImage(item.isEpisode ? item.episodeStillURL(width: 400) : item.imageURL(.thumb, width: 400), maxPixel: 400) }
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay { MacPlayGlyph().scaleEffect(0.7).opacity(hover ? 1 : 0) }
+                    .overlay(alignment: .bottom) { if let p = item.progress { WatchProgressBar(p).padding(4) } }
+            }
+            .buttonStyle(.plain)
+            NavigationLink(value: item) { MacCaptionLink(item: item, width: 360) }.buttonStyle(.plain)
+            Spacer()
+            Text(Fmt.runtime(item.runtime) ?? "").foregroundStyle(.secondary).font(.callout)
+            if item.isPlayed { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cineraAccent) }
+        }
+        .padding(.vertical, 8)
+        .background(hover ? Color.white.opacity(0.04) : .clear)
+        .onHover { hover = $0 }
+        .contextMenu { MacItemMenu(item: item) }
+    }
 }

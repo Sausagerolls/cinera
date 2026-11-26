@@ -14,6 +14,7 @@ struct CineraMacApp: App {
                 .frame(minWidth: 960, minHeight: 620)
         }
         .defaultSize(width: 1360, height: 860)
+        .handlesExternalEvents(matching: ["*"])
         .windowToolbarStyle(.unified)
         .commands {
             SidebarCommands()
@@ -43,6 +44,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
             MacAppIcon.apply()
+            ShareServer.shared.startAutomatically()
             _ = DownloadManager.shared
             Connectivity.shared.recheck()
         }
@@ -61,13 +63,19 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
 struct PlayRequest: Codable, Hashable {
     var item: BaseItem
     var startAt: TimeInterval?
+    var queue: [BaseItem] = []
     var nonce = UUID()
 }
 
 /// Environment action that opens a player window.
 struct PlayAction {
-    var handler: (BaseItem, TimeInterval?) -> Void = { _, _ in }
-    func callAsFunction(_ item: BaseItem, from start: TimeInterval? = nil) { handler(item, start) }
+    var handler: (PlayRequest) -> Void = { _ in }
+    func callAsFunction(_ item: BaseItem, from start: TimeInterval? = nil) { handler(PlayRequest(item: item, startAt: start)) }
+    /// Plays `items` in order from `index` (a playlist).
+    func queue(_ items: [BaseItem], at index: Int = 0) {
+        guard items.indices.contains(index) else { return }
+        handler(PlayRequest(item: items[index], startAt: nil, queue: items))
+    }
 }
 
 private struct PlayActionKey: EnvironmentKey {

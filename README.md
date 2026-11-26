@@ -16,8 +16,6 @@ scripts/        make_icon.swift (placeholder icon generator)
 ## Build
 
 ```bash
-cp CineraCore/Sources/CineraCore/Services/TraktSecrets.swift.example \
-   CineraCore/Sources/CineraCore/Services/TraktSecrets.swift   # placeholders are fine
 xcodegen generate
 xcodebuild -project Cinera.xcodeproj -scheme Cinera-mac -destination 'platform=macOS' build
 xcodebuild -project Cinera.xcodeproj -scheme Cinera -destination 'generic/platform=iOS Simulator' build
@@ -40,7 +38,8 @@ Both apps share bundle id `com.giantmushroom.cinera` for universal purchase.
 - **Accounts**: multiple servers and users with quick switching (second account is Pro). On iPhone/iPad, a Bolera sign-in can be reused in one tap.
 - **Server discovery**: Jellyfin UDP discovery (port 7359) plus common local names.
 - **iCloud**: accounts via iCloud Keychain, and settings/home layout via iCloud key-value storage.
-- **Library extras**: collections/box sets, cast and crew pages, and a Watchlist stored as a Jellyfin playlist named "Watchlist".
+- **Library extras**: collections/box sets, playlists (play in order or shuffled), cast and crew pages, and a Watchlist stored as a Jellyfin playlist named "Watchlist".
+- **Mac → iPhone/iPad sharing (Pro)**: the Mac serves its downloads on the local network (Bonjour `_cinera-share._tcp`, HTTP with byte ranges). iPhone and iPad find it and stream those titles with no Jellyfin server, even in Offline Mode. A pairing key in iCloud key-value storage limits access to the user's own devices.
 - **System**: Spotlight indexing, `cinera://item/<id>` and `cinera://play/<id>` links, App Shortcuts (Continue Watching, Play/Open Title), and SharePlay Watch Together (AVPlayer engine).
 
 - **Playback extras**: Lock Screen / Control Centre / AirPods / media keys, preferred audio language, sleep timer, subtitle and audio delay, iPhone gestures (double-tap to skip, swipe for brightness/volume, swipe down to close).
@@ -49,9 +48,7 @@ Both apps share bundle id `com.giantmushroom.cinera` for universal purchase.
 
 ### Pro
 
-Hidden libraries, Smart Sync (optionally only while charging, as a background task), accent colours, app icons, true-black theme, custom home rows, subtitle styling, audio tools (dialogue boost, night mode), picture tools (brightness/contrast/saturation/gamma, debanding, high-quality scaling), per-show presets, watch stats, Trakt scrobbling, additional servers, and a custom download folder on Mac.
-
-Trakt needs API keys: copy `CineraCore/Sources/CineraCore/Services/TraktSecrets.swift.example` to `TraktSecrets.swift` and fill it in (the file is gitignored). Without keys, the Trakt screens say it isn't set up.
+Hidden libraries, Smart Sync (optionally only while charging, as a background task), accent colours, app icons, true-black theme, custom home rows, subtitle styling, audio tools (dialogue boost, night mode), picture tools (brightness/contrast/saturation/gamma, debanding, high-quality scaling), per-show presets, watch stats, sharing downloads from the Mac to iPhone/iPad, additional servers, and a custom download folder on Mac.
 
 ## Signing
 

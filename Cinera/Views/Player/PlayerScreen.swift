@@ -16,10 +16,12 @@ struct PlayerScreen: View {
     @State private var showTools = false
     @Environment(\.dismiss) private var dismiss
 
-    init(item: BaseItem, startAt: TimeInterval?) {
+    init(item: BaseItem, startAt: TimeInterval?, queue: [BaseItem] = []) {
         self.item = item
         self.startAt = startAt
-        _controller = State(initialValue: PlayerController(item: item))
+        let c = PlayerController(item: item)
+        c.queue = queue
+        _controller = State(initialValue: c)
     }
 
     var body: some View {

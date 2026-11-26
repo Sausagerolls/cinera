@@ -68,6 +68,21 @@ public final class MPVEngine: @unchecked Sendable {
         guard let mpv else { return }
         var wid = layer
         mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &wid)
+        // No user config, no Lua scripts. Cinera draws its own controls, and
+        // mpv's built-in scripts (stats, console, OSC…) run on LuaJIT, whose
+        // generated code the hardened runtime kills the app for on macOS.
+        set("config", "no")
+        set("load-scripts", "no")
+        set("osc", "no")
+        set("load-stats-overlay", "no")
+        set("load-console", "no")
+        set("load-auto-profiles", "no")
+        set("load-select", "no")
+        set("load-positioning", "no")
+        set("load-commands", "no")
+        set("load-context-menu", "no")
+        set("input-default-bindings", "no")
+        set("input-vo-keyboard", "no")
         set("vo", "gpu-next")
         set("gpu-api", "vulkan")
         set("gpu-context", "moltenvk")

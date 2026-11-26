@@ -9,7 +9,6 @@ struct MacSettingsView: View {
             Tab("Subtitles", systemImage: "captions.bubble") { SubtitlesPane() }
             Tab("Downloads", systemImage: "arrow.down.circle") { DownloadsPane() }
             Tab("Libraries", systemImage: "rectangle.stack") { LibrariesPane() }
-            Tab("Trakt", systemImage: "checkmark.seal") { TraktPane() }
             Tab("Advanced", systemImage: "wrench.and.screwdriver") { AdvancedPane() }
             Tab("Pro", systemImage: "star.circle") { ProPane() }
         }
@@ -284,36 +283,6 @@ private struct DownloadsPane: View {
     }
 }
 
-private struct TraktPane: View {
-    @State private var paywall = false
-    var body: some View {
-        @Bindable var t = TraktService.shared
-        Form {
-            if !t.isConfigured {
-                Text("Trakt isn't set up in this build. Add your Trakt API keys to TraktSecrets.swift.").foregroundStyle(.secondary)
-            } else if t.isSignedIn {
-                LabeledContent("Signed in as", value: t.userName ?? "Trakt user")
-                Toggle("Scrobble what I watch", isOn: $t.enabled)
-                Button("Sign Out", role: .destructive) { t.signOut() }
-            } else if let code = t.pendingCode {
-                Text(code).font(.system(size: 36, weight: .heavy, design: .monospaced)).textSelection(.enabled)
-                if let url = t.verificationURL { Link("Open \(url.host ?? "trakt.tv")", destination: url) }
-                Text("Enter this code on Trakt. Cinera finishes signing in automatically.").foregroundStyle(.secondary)
-                Button("Cancel") { t.cancelSignIn() }
-            } else {
-                HStack {
-                    Button("Connect Trakt…") { if ProStore.shared.isPro { Task { await t.beginSignIn() } } else { paywall = true } }
-                    if !ProStore.shared.isPro { ProBadge() }
-                }
-                Text("Films and episodes you watch in Cinera are added to your Trakt history.").foregroundStyle(.secondary)
-            }
-            if let e = t.lastError { Text(e).foregroundStyle(.red) }
-        }
-        .formStyle(.grouped)
-        .sheet(isPresented: $paywall) { MacPaywall() }
-    }
-}
-
 private struct AdvancedPane: View {
     @State private var code = ""
     @State private var qcStatus: String?
@@ -383,6 +352,27 @@ private struct ProPane: View {
             } else {
                 Button("Unlock Cinera Pro…") { paywall = true }
                 Button("Restore Purchases") { Task { await pro.restore() } }
+            }
+            Section {
+                let server = ShareServer.shared
+                Toggle("Share downloads with iPhone and iPad", isOn: Binding(get: { server.enabled }, set: { server.enabled = $0 }))
+                    .disabled(!pro.isPro)
+                if pro.isPro && server.enabled {
+                    LabeledContent("Status") {
+                        if let e = server.lastError { Text(e).foregroundStyle(.orange) }
+                        else if server.isRunning {
+                            Text(server.recentClients > 0 ? "Sharing with \(server.recentClients) device\(server.recentClients == 1 ? "" : "s")" : "Sharing on your network")
+                                .foregroundStyle(.green)
+                        } else { Text("Starting…").foregroundStyle(.secondary) }
+                    }
+                    LabeledContent("Titles shared", value: "\(DownloadManager.shared.shareSnapshot().titles.count)")
+                    Button("Reset Pairing Key…") { MediaShare.resetKey(); ShareServer.shared.refresh() }
+                }
+            } header: {
+                HStack { Text("iPhone & iPad Sharing"); if !pro.isPro { ProBadge() } }
+            } footer: {
+                Text("Your iPhone and iPad can play anything downloaded here when they're on the same network — no Jellyfin server needed, even in Offline Mode. Pairing happens through iCloud, so only your devices can connect.")
+                    .foregroundStyle(.secondary)
             }
             #if DEBUG
             @Bindable var p = pro

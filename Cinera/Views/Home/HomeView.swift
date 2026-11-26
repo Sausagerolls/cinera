@@ -46,6 +46,9 @@ struct HomeView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .refreshable { await library.loadHome(force: true) }
         .task { await library.loadHome() }
+        .onChange(of: library.libraries.count) { _, n in
+            if n > 0 && library.homeLoadedAt == nil { Task { await library.loadHome() } }
+        }
         .onChange(of: presenter.request == nil) { _, closed in
             if closed { Task { await library.loadHome(force: true) } }
         }
@@ -84,6 +87,22 @@ struct HomeView: View {
                        seeAll: LibraryLink(title: "Collections", libraries: [], types: [.boxSet]))
         case .unwatchedPicks:
             posterRail(section.kind.title, library.unwatchedPicks)
+        case .playlists:
+            if !library.playlists.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    RailHeader(title: section.kind.title, seeAll: nil)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(library.playlists) { p in
+                                NavigationLink(value: p) { PlaylistCard(playlist: p, width: landscapeWidth) }
+                                    .buttonStyle(PressScaleStyle())
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    .scrollClipDisabled()
+                }
+            }
         case .custom:
             if let row = section.custom, ProStore.shared.isPro {
                 posterRail(row.title, library.customRows[row.id] ?? [])
@@ -104,8 +123,8 @@ struct HomeView: View {
 
     @ViewBuilder
     private var offlineContent: some View {
-        let movies = downloads.downloadedMovies.filter(\.isComplete).map(\.item)
-        let shows = downloads.downloadedSeries
+        let movies = OfflineCatalog.movies
+        let shows = OfflineCatalog.series
         let inProgress = downloads.records.values.map(\.item).filter { $0.progress != nil }
         Text("Downloads").font(.largeTitle.bold()).padding(.horizontal, 20).padding(.top, 8)
         if movies.isEmpty && shows.isEmpty {
@@ -152,9 +171,15 @@ struct HomeView: View {
                         ForEach(items) { item in
                             Group {
                                 if playsOnTap {
-                                    Button { presenter.play(item) } label: {
-                                        LandscapeCard(item, width: landscapeWidth)
-                                            .overlay(alignment: .center) { PlayGlyph().offset(y: -18) }
+                                    // Thumbnail plays; the title opens the episode or film.
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Button { presenter.play(item) } label: {
+                                            LandscapeCard(item, width: landscapeWidth, showsCaption: false)
+                                                .overlay(alignment: .center) { PlayGlyph() }
+                                        }
+                                        NavigationLink(value: item) {
+                                            LandscapeCardCaption(item, width: landscapeWidth)
+                                        }
                                     }
                                 } else {
                                     NavigationLink(value: item) {

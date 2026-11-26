@@ -84,12 +84,18 @@ struct CustomRowEditor: View {
     let save: (CustomRow) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var genres: [String] = []
+    @State private var playlists: [BaseItem] = []
     private let decades = [2020, 2010, 2000, 1990, 1980, 1970, 1960, 1950]
 
     var body: some View {
         NavigationStack {
             Form {
                 TextField("Row Title", text: $row.title)
+                Picker("Source", selection: $row.playlistId) {
+                    Text("Filters").tag(String?.none)
+                    ForEach(playlists) { Text("Playlist: \($0.displayName)").tag(String?.some($0.id)) }
+                }
+                if row.playlistId == nil {
                 Section("Include") {
                     Toggle("Films", isOn: $row.showsFilms)
                     Toggle("TV Shows", isOn: $row.showsShows)
@@ -111,6 +117,7 @@ struct CustomRowEditor: View {
                     Picker("Resolution", selection: $row.resolution) { ForEach(ResolutionFilter.allCases) { Text($0.label).tag($0) } }
                     Picker("Order", selection: $row.sort) { ForEach(SortOrder.allCases) { Text($0.label).tag($0) } }
                 }
+                }
             }
             .navigationTitle("Custom Row")
             .navigationBarTitleDisplayMode(.inline)
@@ -123,6 +130,7 @@ struct CustomRowEditor: View {
             .task {
                 guard let client = Session.shared.client else { return }
                 genres = (try? await client.genres(parentId: row.libraryId, types: row.types)) ?? []
+                playlists = (try? await client.playlists()) ?? []
             }
         }
     }

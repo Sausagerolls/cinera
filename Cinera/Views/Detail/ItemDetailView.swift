@@ -7,12 +7,18 @@ struct ItemDetailView: View {
 
     var body: some View {
         switch item.type {
+        case .episode where item.seriesId != nil:
+            // Episodes open on their show's page, details in a sheet.
+            SeriesDetailView(seed: BaseItem(id: item.seriesId!, name: item.seriesName, type: .series),
+                             initialSeasonId: item.seasonId, focusEpisode: item)
         case .series:
             SeriesDetailView(seed: item)
         case .person:
             PersonDetailView(person: item)
         case .boxSet:
             CollectionDetailView(seed: item)
+        case .playlist:
+            PlaylistDetailView(playlist: item)
         case .season:
             if let sid = item.seriesId {
                 SeriesDetailView(seed: BaseItem(id: sid, name: item.seriesName, type: .series), initialSeasonId: item.id)
@@ -556,5 +562,102 @@ struct ShowPresetSheet: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Playlists
+
+struct PlaylistCard: View {
+    let playlist: BaseItem
+    let width: CGFloat
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ArtworkImage(playlist.imageURL(.primary, width: Int(width * 2)) ?? playlist.imageURL(.backdrop, width: Int(width * 2)),
+                         placeholderIcon: "music.note.list", maxPixel: Int(width * 2))
+                .frame(width: width, height: width * 9 / 16)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.cineraStroke, lineWidth: 0.5))
+            Text(playlist.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text("\(playlist.childCount ?? 0) items").font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(width: width, alignment: .leading)
+    }
+}
+
+struct PlaylistsView: View {
+    @State private var playlists: [BaseItem] = []
+    @State private var loaded = false
+    @Environment(\.horizontalSizeClass) private var hSize
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: hSize == .regular ? 260 : 160), spacing: 16, alignment: .top)], spacing: 20) {
+                ForEach(playlists) { p in
+                    GeometryReader { g in
+                        NavigationLink(value: p) { PlaylistCard(playlist: p, width: g.size.width) }.buttonStyle(PressScaleStyle())
+                    }
+                    .aspectRatio(16 / 13, contentMode: .fit)
+                }
+            }
+            .padding(20)
+            if loaded && playlists.isEmpty {
+                ContentUnavailableView("No Playlists", systemImage: "music.note.list",
+                                       description: Text("Playlists you make in Jellyfin appear here."))
+            }
+        }
+        .navigationTitle("Playlists")
+        .task {
+            playlists = (try? await Session.shared.client?.playlists()) ?? []
+            loaded = true
+        }
+    }
+}
+
+struct PlaylistDetailView: View {
+    let playlist: BaseItem
+    @State private var items: [BaseItem] = []
+    @Environment(PlayerPresenter.self) private var presenter
+
+    var body: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(playlist.displayName).font(.system(size: 30, weight: .bold, design: .serif))
+                    Text("\(items.count) items · \(Fmt.runtime(items.compactMap(\.runtime).reduce(0, +)) ?? "")")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        PrimaryButton(title: "Play", icon: "play.fill") { presenter.play(queue: items) }
+                        PrimaryButton(title: "Shuffle", icon: "shuffle") { presenter.play(queue: items.shuffled()) }
+                    }
+                    .disabled(items.isEmpty)
+                }
+                .listRowBackground(Color.clear)
+            }
+            Section {
+                ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                    Button { presenter.play(queue: items, at: i) } label: {
+                        HStack(spacing: 12) {
+                            ArtworkImage(item.isEpisode ? item.episodeStillURL(width: 400) : item.imageURL(.thumb, width: 400), maxPixel: 400)
+                                .frame(width: 112, height: 63)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(alignment: .bottom) { if let p = item.progress { WatchProgressBar(p).padding(4) } }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(Fmt.title(item)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                Text(Fmt.subtitle(item) ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            if item.isPlayed { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cineraAccent).font(.caption) }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        NavigationLink(value: item) { Label("Details", systemImage: "info.circle") }
+                        ItemMenu(item: item)
+                    }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { items = (try? await Session.shared.client?.playlistItems(playlist.id)) ?? [] }
     }
 }

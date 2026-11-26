@@ -80,7 +80,7 @@ struct SearchView: View {
             guard !Task.isCancelled else { return }
             searching = true
             if Connectivity.shared.isOffline {
-                let all = DownloadManager.shared.records.values.map(\.item) + DownloadManager.shared.downloadedSeries
+                let all = OfflineCatalog.movies + OfflineCatalog.series + DownloadManager.shared.records.values.map(\.item).filter(\.isEpisode)
                 results = all.filter { ($0.name ?? "").localizedCaseInsensitiveContains(q) || ($0.seriesName ?? "").localizedCaseInsensitiveContains(q) }
             } else {
                 results = (try? await Session.shared.client?.search(q)) ?? []

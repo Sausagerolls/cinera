@@ -151,6 +151,7 @@ struct MacListRow: View {
 
 struct MacSearchView: View {
     let query: String
+    var setQuery: (String) -> Void = { _ in }
     @State private var results: [BaseItem] = []
 
     var body: some View {
@@ -169,7 +170,10 @@ struct MacSearchView: View {
                 }
                 if query.isEmpty, !SearchHistory.items.isEmpty {
                     Text("Recent Searches").sectionTitleStyle()
-                    ForEach(SearchHistory.items, id: \.self) { Label($0, systemImage: "clock.arrow.circlepath").foregroundStyle(.secondary) }
+                    ForEach(SearchHistory.items, id: \.self) { term in
+                        Button { setQuery(term) } label: { Label(term, systemImage: "clock.arrow.circlepath") }
+                            .buttonStyle(.link)
+                    }
                 }
                 if results.isEmpty && query.count >= 2 {
                     ContentUnavailableView.search(text: query).padding(.top, 80)

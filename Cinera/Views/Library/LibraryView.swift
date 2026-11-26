@@ -61,17 +61,16 @@ struct LibraryView: View {
         ScrollViewReader { proxy in
         ScrollView {
             if types == [.movie] && !Connectivity.shared.isOffline {
-                NavigationLink(value: LibraryLink(title: "Collections", libraries: [], types: [.boxSet])) {
-                    HStack {
-                        Label("Collections", systemImage: "square.stack.fill").font(.headline)
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    NavigationLink(value: LibraryLink(title: "Collections", libraries: [], types: [.boxSet])) {
+                        LinkTile(title: "Collections", icon: "square.stack.fill")
                     }
-                    .padding(14)
-                    .background(Color.cineraSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .padding(.horizontal, 20)
+                    NavigationLink(value: PlaylistsRoute()) {
+                        LinkTile(title: "Playlists", icon: "music.note.list")
+                    }
                 }
                 .buttonStyle(.plain)
+                .padding(.horizontal, 20)
             }
             if !browser.genres.isEmpty {
                 genreBar
@@ -228,5 +227,21 @@ struct LibraryFilterSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+}
+
+struct PlaylistsRoute: Hashable {}
+
+private struct LinkTile: View {
+    let title: String
+    let icon: String
+    var body: some View {
+        HStack {
+            Label(title, systemImage: icon).font(.headline)
+            Spacer()
+            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .background(Color.cineraSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

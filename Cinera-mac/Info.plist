@@ -42,6 +42,12 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_cinera-share._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Cinera shares your downloads with Cinera on your iPhone and iPad over your local network.</string>
 	<key>NSSupportsGroupActivities</key>
 	<true/>
 	<key>NSUserActivityTypes</key>

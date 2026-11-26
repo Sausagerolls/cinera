@@ -257,8 +257,10 @@ public struct DeviceProfile: Encodable, Sendable {
         case downloadAny
     }
 
+    /// `maxWidth` caps the picture (e.g. 854 for 480p); `stereo` asks for
+    /// two-channel AAC so a small download doesn't spend its bitrate on 5.1.
     @MainActor
-    public static func make(bitrate: Int, purpose: Purpose = .streaming) -> DeviceProfile {
+    public static func make(bitrate: Int, purpose: Purpose = .streaming, maxWidth: Int? = nil, stereo: Bool = false) -> DeviceProfile {
         let caps = DeviceCapabilities.current
         let settings = PlaybackSettings.shared
 
@@ -286,8 +288,9 @@ public struct DeviceProfile: Encodable, Sendable {
                                        audioCodec: "aac,ac3,eac3,alac,flac", protocol: "hls")]
         case .download, .downloadAny:
             // Progressive MP4 file, playable offline by AVPlayer.
-            transcoding = [Transcoding(container: "mp4", videoCodec: transcodeVideo, audioCodec: "aac,ac3,eac3",
-                                       protocol: "http", minSegments: 0,
+            transcoding = [Transcoding(container: "mp4", videoCodec: transcodeVideo,
+                                       audioCodec: stereo ? "aac" : "aac,ac3,eac3",
+                                       protocol: "http", maxAudioChannels: stereo ? "2" : "8", minSegments: 0,
                                        enableSubtitlesInManifest: false)]
         }
 
@@ -300,7 +303,10 @@ public struct DeviceProfile: Encodable, Sendable {
             ranges = "SDR"   // server tone-maps HDR to SDR
         }
 
-        let codecProfiles = [
+        // Resolution cap: a wider source can't direct play, and the server
+        // scales the conversion down to fit.
+        let widthCap = maxWidth.map { [Condition(condition: "LessThanEqual", property: "Width", value: String($0), isRequired: true)] } ?? []
+        var codecProfiles = [
             Codec(codec: "h264", conditions: [
                 Condition(condition: "LessThanEqual", property: "VideoLevel", value: "52"),
                 Condition(condition: "NotEquals", property: "IsInterlaced", value: "true"),
@@ -314,6 +320,14 @@ public struct DeviceProfile: Encodable, Sendable {
                 Condition(condition: "EqualsAny", property: "VideoRangeType", value: ranges),
             ]),
         ]
+        if !widthCap.isEmpty {
+            codecProfiles = codecProfiles.map { var c = $0; c.conditions += widthCap; return c }
+        }
+        if stereo {
+            codecProfiles.append(Codec(type: "VideoAudio", codec: "", conditions: [
+                Condition(condition: "LessThanEqual", property: "AudioChannels", value: "2", isRequired: true),
+            ]))
+        }
 
         let subs: [Subtitle]
         switch purpose {

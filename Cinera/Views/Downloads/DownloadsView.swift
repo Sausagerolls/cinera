@@ -9,7 +9,7 @@ struct DownloadsView: View {
         let movies = dl.downloadedMovies
         let shows = dl.downloadedSeries
         Group {
-            if movies.isEmpty && shows.isEmpty {
+            if movies.isEmpty && shows.isEmpty && !ShareClient.shared.isConnected {
                 ContentUnavailableView {
                     Label("No Downloads", systemImage: "arrow.down.circle")
                 } description: {
@@ -20,6 +20,8 @@ struct DownloadsView: View {
                     StorageSummary()
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+
+                    MacShareSection()
 
                     if !dl.activeDownloads.isEmpty {
                         Section("Downloading") {
@@ -120,6 +122,10 @@ struct DownloadRow: View {
     @ViewBuilder
     private var status: some View {
         switch record.state {
+        case .downloading where record.waitingForNetwork == true:
+            Text("Waiting for a network…").font(.caption2).foregroundStyle(.orange)
+        case .downloading where record.bytesWritten == 0:
+            Text("Starting… the server may be converting it").font(.caption2).foregroundStyle(.secondary)
         case .downloading:
             Text("\(record.bytesWritten.byteString) of ~\(record.bytesExpected.byteString)")
                 .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
@@ -186,5 +192,82 @@ struct SeriesDownloadsView: View {
         }
         .scrollContentBackground(.hidden)
         .navigationTitle(series.displayName)
+    }
+}
+
+/// Titles downloaded on your Mac, streamed from it over the local network
+/// (Pro). Works without the Jellyfin server.
+struct MacShareSection: View {
+    @Environment(PlayerPresenter.self) private var presenter
+    @State private var showPaywall = false
+
+    var body: some View {
+        let share = ShareClient.shared
+        Section {
+            if !ProStore.shared.isPro {
+                Button { showPaywall = true } label: {
+                    HStack {
+                        Label("Watch downloads from your Mac", systemImage: "desktopcomputer")
+                        ProBadge()
+                    }
+                }
+            } else {
+                switch share.state {
+                case .idle, .searching:
+                    Label("Looking for Cinera on your Mac…", systemImage: "desktopcomputer").foregroundStyle(.secondary)
+                case .needsKey(let name):
+                    Label("Found \(name). Waiting for iCloud to pair your devices…", systemImage: "icloud").foregroundStyle(.secondary)
+                case .failed(let e):
+                    Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                case .connected:
+                    let titles = (share.library?.titles ?? []).map(\.item).filter { !DownloadManager.shared.isDownloaded($0.id) }
+                    if titles.isEmpty {
+                        Text("Everything on your Mac is already on this device.").foregroundStyle(.secondary)
+                    }
+                    ForEach(titles.filter { !$0.isEpisode }) { item in
+                        Button { presenter.play(item) } label: { SharedRow(item: item) }.buttonStyle(.plain)
+                    }
+                    let shows = Dictionary(grouping: titles.filter(\.isEpisode)) { $0.seriesId ?? "" }
+                    ForEach(shows.keys.sorted(), id: \.self) { sid in
+                        NavigationLink(value: OfflineCatalog.container(sid) ?? BaseItem(id: sid, name: shows[sid]?.first?.seriesName, type: .series)) {
+                            HStack(spacing: 14) {
+                                ArtworkImage(OfflineCatalog.container(sid)?.imageURL(.primary, width: 300), placeholderIcon: "tv", maxPixel: 300)
+                                    .frame(width: 44, height: 66).clipShape(RoundedRectangle(cornerRadius: 6))
+                                VStack(alignment: .leading) {
+                                    Text(shows[sid]?.first?.seriesName ?? "Show").font(.subheadline.weight(.semibold))
+                                    Text("\(shows[sid]?.count ?? 0) episodes").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Text(share.isConnected ? "On \(share.macName ?? "Your Mac")" : "Your Mac")
+                Spacer()
+                if share.isConnected { Button("Refresh") { Task { await share.refresh() } }.font(.caption) }
+            }
+        } footer: {
+            Text("Films and episodes downloaded in Cinera on your Mac play straight from it when you're on the same network, even in Offline Mode.")
+        }
+        .sheet(isPresented: $showPaywall) { PaywallView() }
+    }
+}
+
+private struct SharedRow: View {
+    let item: BaseItem
+    var body: some View {
+        HStack(spacing: 14) {
+            ArtworkImage(item.imageURL(.primary, width: 300), placeholderIcon: "film", maxPixel: 300)
+                .frame(width: 44, height: 66).clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Fmt.title(item)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(Fmt.subtitle(item) ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Image(systemName: "play.circle").foregroundStyle(Color.cineraAccent)
+        }
+        .contentShape(Rectangle())
     }
 }

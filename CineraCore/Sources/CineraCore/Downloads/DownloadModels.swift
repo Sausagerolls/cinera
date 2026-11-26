@@ -34,6 +34,19 @@ public enum DownloadQuality: Int, CaseIterable, Identifiable, Codable, Sendable 
         }
     }
 
+    /// Picture width limit (nil = keep the source resolution).
+    public var maxWidth: Int? {
+        switch self {
+        case .tiny: return 854      // 480p
+        case .small: return 1280    // 720p
+        case .standard: return 1920 // 1080p
+        default: return nil
+        }
+    }
+
+    /// Small qualities use stereo audio so the bitrate goes on the picture.
+    public var stereo: Bool { self == .tiny || self == .small || self == .standard }
+
     /// Estimated size for a title, in bytes.
     public func estimatedSize(for item: BaseItem) -> Int64 {
         let seconds = item.runtime ?? 45 * 60
@@ -42,8 +55,8 @@ public enum DownloadQuality: Int, CaseIterable, Identifiable, Codable, Sendable 
             if let br = item.mediaSources?.first?.bitrate { return Int64(Double(br) / 8 * seconds) }
             return Int64(Double(15_000_000) / 8 * seconds)
         }
-        // Video bitrate plus ~192 kbps audio.
-        return Int64(Double(rawValue + 192_000) / 8 * seconds)
+        // The bitrate covers video and audio together.
+        return Int64(Double(rawValue) / 8 * seconds)
     }
 }
 
@@ -87,6 +100,8 @@ public struct DownloadRecord: Codable, Sendable, Identifiable {
     public var addedAt: Date
     /// Added by a sync rule rather than by hand (rules may remove it).
     public var fromRule: Bool
+    /// The system is holding the transfer until a suitable network appears.
+    public var waitingForNetwork: Bool? = nil
 
     public var seriesId: String? { item.seriesId }
     public var isComplete: Bool { state == .completed }

@@ -112,9 +112,6 @@ struct SettingsView: View {
                 NavigationLink { StatsView() } label: {
                     SettingsRow(icon: "chart.bar.xaxis", tint: .indigo, title: "Watch Stats", pro: !pro.isPro)
                 }
-                NavigationLink { TraktSettingsView() } label: {
-                    SettingsRow(icon: "checkmark.seal", tint: .red, title: "Trakt", pro: !pro.isPro)
-                }
                 NavigationLink { QuickConnectApproveView() } label: {
                     SettingsRow(icon: "qrcode", tint: .teal, title: "Approve a Quick Connect Code")
                 }
@@ -543,37 +540,3 @@ struct QuickConnectApproveView: View {
     }
 }
 
-struct TraktSettingsView: View {
-    @State private var showPaywall = false
-    var body: some View {
-        @Bindable var t = TraktService.shared
-        Form {
-            if !t.isConfigured {
-                Section { Text("Trakt isn't set up in this build. Add your Trakt API keys to TraktSecrets.swift.").foregroundStyle(.secondary) }
-            } else if t.isSignedIn {
-                Section {
-                    LabeledContent("Signed In As", value: t.userName ?? "Trakt user")
-                    Toggle("Scrobble What I Watch", isOn: $t.enabled)
-                    Button("Sign Out", role: .destructive) { t.signOut() }
-                } footer: { Text("Films and episodes you finish in Cinera are added to your Trakt history.") }
-            } else if let code = t.pendingCode {
-                Section {
-                    Text(code).font(.system(size: 40, weight: .heavy, design: .monospaced)).frame(maxWidth: .infinity)
-                    if let url = t.verificationURL { Link("Open \(url.host ?? "trakt.tv")", destination: url) }
-                    Button("Cancel", role: .cancel) { t.cancelSignIn() }
-                } footer: { Text("Enter this code at trakt.tv/activate. Cinera will finish signing in automatically.") }
-            } else {
-                Section {
-                    Button { if ProStore.shared.isPro { Task { await t.beginSignIn() } } else { showPaywall = true } } label: {
-                        HStack { Label("Connect Trakt", systemImage: "link"); if !ProStore.shared.isPro { ProBadge() } }
-                    }
-                } footer: { Text("Keep your Trakt history up to date automatically.") }
-            }
-            if let e = t.lastError { Section { Text(e).foregroundStyle(.red) } }
-        }
-        .scrollContentBackground(.hidden)
-        .background(CineraBackground())
-        .navigationTitle("Trakt")
-        .sheet(isPresented: $showPaywall) { PaywallView() }
-    }
-}

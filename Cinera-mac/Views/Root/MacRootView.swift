@@ -28,8 +28,10 @@ struct MacRootView: View {
         }
         .animation(.easeInOut(duration: 0.3), value: Session.shared.isAuthenticated)
         .tint(Theme.shared.accent)   // read here so accent changes redraw live
-        .environment(\.play, PlayAction { item, start in open(PlayRequest(item: item, startAt: start)) })
+        .environment(\.play, PlayAction { req in open(req) })
         .onOpenURL { DeepLink.shared.handle(url: $0) }
+        // Links and Spotlight results go to the open window instead of a new one.
+        .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         .onContinueUserActivity(CSSearchableItemActionType) { DeepLink.shared.handle(activity: $0) }
         .onChange(of: DeepLink.shared.pendingPlay) { _, item in
             guard let item else { return }
@@ -51,6 +53,49 @@ extension MacRootView {
             openWindow(id: "player", value: req)
         } else {
             withAnimation(.easeInOut(duration: 0.25)) { inline = req }
+        }
+    }
+}
+
+/// Sidebar search box without the system focus ring (which macOS draws in
+/// the built-in accent, on top of everything).
+struct SidebarSearchField: View {
+    @Binding var text: String
+    var focused: FocusState<Bool>.Binding
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search", text: $text)
+                .textFieldStyle(.plain)
+                .focused(focused)
+                .focusEffectDisabled()
+                .onAppear {
+                    // macOS gives the first text field focus when the window
+                    // opens; don't let the search box grab typing until clicked.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        focused.wrappedValue = false
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                    }
+                }
+                .onExitCommand { text = ""; focused.wrappedValue = false }
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .stroke(focused.wrappedValue ? Color.cineraAccent.opacity(0.7) : .clear, lineWidth: 1))
+        .background {
+            // ⌘F focuses the search box.
+            Button("") { focused.wrappedValue = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
         }
     }
 }
@@ -116,7 +161,7 @@ private struct OptionalShortcut: ViewModifier {
 }
 
 enum SidebarItem: Hashable {
-    case home, films, shows, collections, watchlist, downloads, stats, search
+    case home, films, shows, collections, playlists, watchlist, downloads, stats, search
     case library(String)
 }
 
@@ -124,6 +169,7 @@ struct MainWindow: View {
     @State private var selection: SidebarItem? = .home
     @State private var path = NavigationPath()
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
     private var library: LibraryStore { LibraryStore.shared }
 
     var body: some View {
@@ -131,16 +177,21 @@ struct MainWindow: View {
             // Custom sidebar: the system list highlight always uses the
             // asset-catalog accent, so selection is drawn here in the
             // user's chosen accent colour instead.
+            SidebarSearchField(text: $query, focused: $searchFocused)
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+                .padding(.bottom, 4)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     SidebarRow("Home", "house", .home, $selection, shortcut: "1")
                     SidebarRow("Films", "film", .films, $selection, shortcut: "2")
                     SidebarRow("TV Shows", "tv", .shows, $selection, shortcut: "3")
                     SidebarRow("Collections", "square.stack", .collections, $selection, shortcut: "4")
-                    SidebarRow("Watchlist", "bookmark", .watchlist, $selection, shortcut: "5")
-                    SidebarRow("Downloads", "arrow.down.circle", .downloads, $selection, shortcut: "6",
+                    SidebarRow("Playlists", "music.note.list", .playlists, $selection, shortcut: "5")
+                    SidebarRow("Watchlist", "bookmark", .watchlist, $selection, shortcut: "6")
+                    SidebarRow("Downloads", "arrow.down.circle", .downloads, $selection, shortcut: "7",
                                badge: DownloadManager.shared.activeDownloads.count)
-                    SidebarRow("Stats", "chart.bar.xaxis", .stats, $selection, shortcut: "7")
+                    SidebarRow("Stats", "chart.bar.xaxis", .stats, $selection, shortcut: "8")
                     if !library.visibleLibraries.isEmpty && !Connectivity.shared.isOffline {
                         Text("Libraries")
                             .font(.caption.weight(.semibold))
@@ -162,6 +213,8 @@ struct MainWindow: View {
         } detail: {
             NavigationStack(path: $path) {
                 content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(CineraBackground())
                     .navigationDestination(for: BaseItem.self) { item in
                         MacItemDetail(item: item).background(CineraBackground())
                     }
@@ -172,19 +225,19 @@ struct MainWindow: View {
             }
             .background(CineraBackground())
         }
-        .searchable(text: $query, placement: .sidebar, prompt: "Search")
-        .searchSuggestions {
-            if query.isEmpty {
-                ForEach(SearchHistory.items, id: \.self) { Label($0, systemImage: "clock.arrow.circlepath").searchCompletion($0) }
-            }
-        }
         .onChange(of: query) { _, q in
             if !q.isEmpty { selection = .search }
             else if selection == .search { selection = .home }
         }
-        .onChange(of: selection) { _, _ in path = NavigationPath() }
+        .onChange(of: selection) { _, new in
+            path = NavigationPath()
+            if new != .search { searchFocused = false }
+        }
+        .onChange(of: searchFocused) { _, focused in
+            if focused && query.isEmpty { selection = .search }
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if Connectivity.shared.isOffline {
+            if Connectivity.shared.showsOfflineNotice {
                 HStack(spacing: 8) {
                     Image(systemName: "wifi.slash")
                     Text(Connectivity.shared.offlineMode ? "Offline Mode — showing downloads" : "Offline — showing downloads")
@@ -239,12 +292,14 @@ struct MainWindow: View {
             MacLibraryView(title: "Collections", libraries: [], types: [.boxSet])
         case .watchlist:
             MacWatchlistView()
+        case .playlists:
+            MacPlaylistsView()
         case .downloads:
             MacDownloadsView()
         case .stats:
             MacStatsView()
         case .search:
-            MacSearchView(query: query)
+            MacSearchView(query: query) { query = $0 }
         case .library(let id):
             if let lib = library.libraries.first(where: { $0.id == id }) {
                 MacLibraryView(title: lib.displayName, libraries: [lib], types: lib.libraryKind.itemTypes)

@@ -12,6 +12,13 @@ public extension BaseItem {
     @MainActor
     func imageURL(_ type: ImageType, width: Int) -> URL? {
         if let local = DownloadManager.shared.localArtwork(for: id, type: type) { return local }
+        #if os(iOS)
+        if Connectivity.shared.isOffline {
+            if let r = ShareClient.shared.artworkURL(for: id, type: type) { return r }
+            if let sid = seriesId, type == .primary || type == .backdrop || type == .logo,
+               let r = ShareClient.shared.artworkURL(for: sid, type: type) { return r }
+        }
+        #endif
         guard let client = Session.shared.client else { return nil }
         switch type {
         case .backdrop:
@@ -65,6 +72,9 @@ public extension BaseItem {
     @MainActor
     func episodeStillURL(width: Int) -> URL? {
         if let local = DownloadManager.shared.localArtwork(for: id, type: .primary) { return local }
+        #if os(iOS)
+        if Connectivity.shared.isOffline, let r = ShareClient.shared.artworkURL(for: id, type: .primary) { return r }
+        #endif
         guard let client = Session.shared.client, let tag = imageTag(.primary) else {
             return imageURL(.backdrop, width: width)
         }
