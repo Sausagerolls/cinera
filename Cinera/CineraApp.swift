@@ -15,6 +15,9 @@ struct CineraApp: App {
                 .tint(Color.cineraAccent)
                 .preferredColorScheme(.dark)
         }
+        .onChange(of: ProStore.shared.isPro) { _, pro in
+            if pro { ShareClient.shared.start() } else { ShareClient.shared.stop(forget: true) }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
                 AppDelegate.scheduleSmartSync()

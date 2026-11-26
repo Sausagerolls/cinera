@@ -9,17 +9,25 @@ struct DownloadsView: View {
         let movies = dl.downloadedMovies
         let shows = dl.downloadedSeries
         Group {
-            if movies.isEmpty && shows.isEmpty && !ShareClient.shared.isConnected {
-                ContentUnavailableView {
-                    Label("No Downloads", systemImage: "arrow.down.circle")
-                } description: {
-                    Text("Download films and shows to watch without a connection. Look for the download button on any title.")
-                }
-            } else {
+                // Always a list, so "Your Mac" shows even with nothing
+                // downloaded on this device.
                 List {
-                    StorageSummary()
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    if movies.isEmpty && shows.isEmpty && dl.activeDownloads.isEmpty {
+                        Section {
+                            VStack(spacing: 8) {
+                                Image(systemName: "arrow.down.circle").font(.largeTitle).foregroundStyle(.secondary)
+                                Text("Nothing Downloaded Here").font(.headline)
+                                Text("Download films and shows to watch without a connection. Look for the download button on any title.")
+                                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                        }
+                    } else {
+                        StorageSummary()
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    }
 
                     MacShareSection()
 
@@ -49,7 +57,6 @@ struct DownloadsView: View {
                     }
                 }
                 .scrollContentBackground(.hidden)
-            }
         }
         .navigationTitle("Downloads")
         .toolbar {
@@ -249,9 +256,11 @@ struct MacShareSection: View {
                 if share.isConnected { Button("Refresh") { Task { await share.refresh() } }.font(.caption) }
             }
         } footer: {
-            Text("Films and episodes downloaded in Cinera on your Mac play straight from it when you're on the same network, even in Offline Mode.")
+            Text("Films and episodes downloaded in Cinera on your Mac play straight from it when you're on the same network, even in Offline Mode. Both devices need Cinera Pro and the same iCloud account.")
         }
         .sheet(isPresented: $showPaywall) { PaywallView() }
+        .onAppear { share.start() }
+        .onChange(of: ProStore.shared.isPro) { _, pro in if pro { share.start() } else { share.stop(forget: true) } }
     }
 }
 
