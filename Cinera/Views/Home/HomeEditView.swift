@@ -95,6 +95,10 @@ struct CustomRowEditor: View {
                     Text("Filters").tag(String?.none)
                     ForEach(playlists) { Text("Playlist: \($0.displayName)").tag(String?.some($0.id)) }
                 }
+                if row.playlistId != nil {
+                    Toggle("Only Unwatched", isOn: Binding(get: { row.watch == .unwatched },
+                                                           set: { row.watch = $0 ? .unwatched : .all }))
+                }
                 if row.playlistId == nil {
                 Section("Include") {
                     Toggle("Films", isOn: $row.showsFilms)

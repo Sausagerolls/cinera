@@ -19,7 +19,7 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.35), value: session.isAuthenticated)
         .fullScreenCover(item: $presenter.request) { req in
-            PlayerScreen(item: req.item, startAt: req.startAt, queue: req.queue)
+            PlayerScreen(item: req.item, startAt: req.startAt, queue: req.queue, resume: req.resume)
         }
         .onOpenURL { DeepLink.shared.handle(url: $0) }
         .onContinueUserActivity(CSSearchableItemActionType) { DeepLink.shared.handle(activity: $0) }
@@ -44,6 +44,10 @@ struct MainTabView: View {
     @State private var tab: AppTab = .home
     @State private var homePath = NavigationPath()
     @Environment(\.horizontalSizeClass) private var hSize
+    /// iPad: sidebar/top tabs instead of the bottom tab bar (Appearance).
+    @AppStorage("ipad.sidebarLayout") private var sidebarLayout = false
+    @State private var drawer = SidebarDrawer()
+    private var usesSidebar: Bool { hSize == .regular && sidebarLayout }
     private var library: LibraryStore { LibraryStore.shared }
     private var connectivity: Connectivity { Connectivity.shared }
 
@@ -64,14 +68,14 @@ struct MainTabView: View {
                         .id(library.showLibraries.map(\.id))
                 }
             }
-            if hSize == .regular {
+            if usesSidebar {
                 Tab("Downloads", systemImage: "arrow.down.circle", value: AppTab.downloads) {
                     TabStack { DownloadsView() }
                 }
                 .badge(DownloadManager.shared.activeDownloads.count)
             }
 
-            if hSize == .regular, !library.visibleLibraries.isEmpty {
+            if usesSidebar, !library.visibleLibraries.isEmpty {
                 TabSection("Libraries") {
                     ForEach(library.visibleLibraries) { lib in
                         Tab(lib.displayName, systemImage: lib.libraryKind.icon, value: AppTab.library(lib.id)) {
@@ -92,12 +96,28 @@ struct MainTabView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        // iPad: a compact size class gives the TabView the iPhone-style bottom
+        // tab bar; each tab's content gets the real size class back (TabStack).
+        .environment(\.horizontalSizeClass, usesSidebar ? hSize : .compact)
+        // A fresh tab bar when the layout setting flips: UIKit's tab bar
+        // controller crashes rebuilding its tabs and style in the same pass.
+        .id(usesSidebar)
+        .environment(\.realHorizontalSizeClass, hSize)
+        .environment(drawer)
+        .overlay {
+            if drawer.isOpen {
+                SidebarDrawerView(drawer: drawer, go: go)
+                    .transition(.identity)
+            }
+        }
+        .onAppear { drawer.enabled = hSize == .regular && !usesSidebar }
+        .onChange(of: usesSidebar) { _, side in drawer.enabled = hSize == .regular && !side; if side { drawer.close() } }
         // Small pill above the tab bar instead of a strip over the navigation
         // bar's buttons (as in Bolera). Hidden in Offline Mode, which the user
         // turned on themselves.
         .overlay(alignment: .bottom) {
             if connectivity.showsOfflineNotice {
-                OfflinePill().transition(.move(edge: .bottom).combined(with: .opacity))
+                OfflinePill(aboveTabBar: !usesSidebar).transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.easeInOut(duration: 0.25), value: connectivity.showsOfflineNotice)
@@ -123,12 +143,139 @@ struct MainTabView: View {
     }
 }
 
+extension MainTabView {
+    /// Where a sidebar choice takes you: a tab, or a page pushed on Home.
+    func go(_ d: SidebarDrawer.Destination) {
+        drawer.close()
+        switch d {
+        case .home: tab = .home; homePath = NavigationPath()
+        case .films: tab = .films
+        case .shows: tab = .shows
+        case .search: tab = .search
+        case .settings: tab = .settings
+        case .downloads: push(DownloadsRoute())
+        case .playlists: push(PlaylistsRoute())
+        case .collections: push(LibraryLink(title: "Collections", libraries: [], types: [.boxSet]))
+        case .library(let lib): push(LibraryLink(title: lib.displayName, libraries: [lib], types: lib.libraryKind.itemTypes))
+        }
+    }
+
+    private func push<V: Hashable>(_ v: V) {
+        tab = .home
+        homePath = NavigationPath()
+        homePath.append(v)
+    }
+}
+
+/// iPad slide-out sidebar shown over the bottom-tab layout.
+@Observable
+final class SidebarDrawer {
+    enum Destination { case home, films, shows, search, settings, downloads, playlists, collections, library(BaseItem) }
+    var isOpen = false
+    var enabled = false
+    func open() { withAnimation(.spring(duration: 0.35, bounce: 0.1)) { isOpen = true } }
+    func close() { withAnimation(.spring(duration: 0.3, bounce: 0)) { isOpen = false } }
+    func toggle() { isOpen ? close() : open() }
+}
+
+struct SidebarDrawerView: View {
+    let drawer: SidebarDrawer
+    let go: (SidebarDrawer.Destination) -> Void
+    @State private var drag: CGFloat = 0
+    @State private var shown = false
+    private let width: CGFloat = 300
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Color.black.opacity(shown ? 0.4 : 0)
+                .ignoresSafeArea()
+                .onTapGesture { dismiss() }
+            panel
+                .frame(width: width)
+                .frame(maxHeight: .infinity)
+                .background(.regularMaterial)
+                .overlay(alignment: .trailing) { Rectangle().fill(Color.cineraStroke).frame(width: 0.5) }
+                .ignoresSafeArea(edges: .vertical)
+                .offset(x: (shown ? 0 : -width) + min(drag, 0))
+                .gesture(DragGesture().onChanged { drag = $0.translation.width }.onEnded { v in
+                    if v.translation.width < -80 { dismiss() } else { withAnimation(.spring(duration: 0.25)) { drag = 0 } }
+                })
+        }
+        .onAppear { withAnimation(.spring(duration: 0.35, bounce: 0.1)) { shown = true } }
+    }
+
+    private func dismiss() {
+        withAnimation(.spring(duration: 0.3, bounce: 0)) { shown = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { drawer.isOpen = false }
+    }
+
+    private var panel: some View {
+        let library = LibraryStore.shared
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 12) {
+                    UserAvatar(Session.shared.current, size: 40)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(Session.shared.userName ?? "").font(.headline)
+                        Text(Session.shared.serverName ?? "").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 60)
+                .padding(.bottom, 18)
+
+                row("Home", "house.fill", .home)
+                row("Films", "film", .films)
+                row("TV Shows", "tv", .shows)
+                row("Search", "magnifyingglass", .search)
+                row("Downloads", "arrow.down.circle", .downloads)
+                row("Collections", "square.stack", .collections)
+                row("Playlists", "music.note.list", .playlists)
+
+                if !library.visibleLibraries.isEmpty && !Connectivity.shared.isOffline {
+                    Text("Libraries").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 12).padding(.top, 16).padding(.bottom, 4)
+                    ForEach(library.visibleLibraries) { lib in
+                        row(lib.displayName, lib.libraryKind.icon, .library(lib))
+                    }
+                }
+                Divider().padding(.vertical, 10)
+                row("Settings", "gearshape", .settings)
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 30)
+        }
+    }
+
+    private func row(_ title: String, _ icon: String, _ d: SidebarDrawer.Destination) -> some View {
+        Button {
+            withAnimation(.spring(duration: 0.3, bounce: 0)) { shown = false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { go(d) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 24).foregroundStyle(Color.cineraAccent)
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+            }
+            .font(.body)
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// A tab's navigation stack with the shared background and item routing.
 struct TabStack<Content: View>: View {
     var path: Binding<NavigationPath>?
     @ViewBuilder var content: Content
     @Namespace private var zoom
     @State private var localPath = NavigationPath()
+    @Environment(\.realHorizontalSizeClass) private var realSizeClass
+    @Environment(SidebarDrawer.self) private var drawer: SidebarDrawer?
+
+    private var currentPath: NavigationPath { path?.wrappedValue ?? localPath }
 
     init(path: Binding<NavigationPath>? = nil, @ViewBuilder content: () -> Content) {
         self.path = path
@@ -144,6 +291,17 @@ struct TabStack<Content: View>: View {
                     ItemDetailView(item: item)
                         .zoomDestination(item.id, zoom)
                 }
+                .toolbar {
+                    if let drawer, drawer.enabled {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { drawer.toggle() } label: { Image(systemName: "sidebar.left") }
+                                .accessibilityLabel("Show Sidebar")
+                        }
+                    }
+                }
+                .navigationDestination(for: DownloadsRoute.self) { _ in
+                    DownloadsView().background(CineraBackground())
+                }
                 .navigationDestination(for: PlaylistsRoute.self) { _ in
                     PlaylistsView().background(CineraBackground())
                 }
@@ -153,8 +311,24 @@ struct TabStack<Content: View>: View {
                 }
         }
         .environment(\.zoomNamespace, zoom)
+        .environment(\.horizontalSizeClass, realSizeClass)
+        // Swipe in from the left edge opens the sidebar, on a tab's main page
+        // only, so deeper pages keep the usual swipe back.
+        .overlay(alignment: .leading) {
+            if let drawer, drawer.enabled, currentPath.isEmpty, !drawer.isOpen {
+                Color.clear
+                    .frame(width: 18)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 10).onEnded { v in
+                        if v.translation.width > 50 { drawer.open() }
+                    })
+                    .ignoresSafeArea()
+            }
+        }
     }
 }
+
+struct DownloadsRoute: Hashable {}
 
 /// Navigation value for "see all" links.
 struct LibraryLink: Hashable {
@@ -166,7 +340,7 @@ struct LibraryLink: Hashable {
 /// Offline notice: a compact pill floating above the tab bar, so it never
 /// covers navigation or toolbar buttons.
 private struct OfflinePill: View {
-    @Environment(\.horizontalSizeClass) private var hSize
+    var aboveTabBar = true
     var body: some View {
         Button { Connectivity.shared.recheck() } label: {
             HStack(spacing: 8) {
@@ -183,7 +357,20 @@ private struct OfflinePill: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Offline. Tap to reconnect.")
-        .padding(.bottom, hSize == .compact ? 68 : 12)
+        .padding(.bottom, aboveTabBar ? 68 : 12)
         .ignoresSafeArea(.keyboard, edges: .bottom)
+    }
+}
+
+/// The device's real horizontal size class, kept while the tab bar is forced
+/// compact on iPad.
+private struct RealSizeClassKey: EnvironmentKey {
+    static let defaultValue: UserInterfaceSizeClass? = nil
+}
+
+extension EnvironmentValues {
+    var realHorizontalSizeClass: UserInterfaceSizeClass? {
+        get { self[RealSizeClassKey.self] }
+        set { self[RealSizeClassKey.self] = newValue }
     }
 }

@@ -97,7 +97,12 @@ struct MacPlayerWindow: View {
         .frame(minWidth: 640, minHeight: 360)
         .background(WindowAccessor { w in
             window = w
-            guard onClose == nil else { return }   // inline: leave the main window alone
+            guard onClose == nil else {
+                // In-window player: keep the window's close/minimise/zoom
+                // buttons even though the toolbar is hidden over the video.
+                MacWindowButtons.show(in: w)
+                return
+            }
             w.title = Fmt.title(request.item)
             w.contentAspectRatio = NSSize(width: 16, height: 9)
             w.isMovableByWindowBackground = true
@@ -118,6 +123,10 @@ struct MacPlayerWindow: View {
         .onExitCommand { if onClose != nil { close() } }
         .onChange(of: controller.item.id) { _, _ in if onClose == nil { window?.title = Fmt.title(controller.item) } }
         .onChange(of: controller.isPlaying) { _, playing in if !playing { reveal() } }
+        // In-window player: traffic lights come and go with the controls.
+        .onChange(of: controlsVisible) { _, shown in
+            if onClose != nil, let window { MacWindowButtons.setVisible(shown, in: window) }
+        }
     }
 
     private func close() {
@@ -163,8 +172,9 @@ struct MacPlayerControls: View {
                             .font(.system(size: 15, weight: .bold))
                             .frame(width: 34, height: 34)
                             .cineraGlass(in: Circle(), interactive: true)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlayerIconButtonStyle())
                     .help("Back (Esc)")
                 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -176,8 +186,9 @@ struct MacPlayerControls: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 38)
+            .padding(.leading, close != nil ? 84 : 28)
+            .padding(.trailing, 28)
+            .padding(.top, close != nil ? 14 : 38)
             .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom).allowsHitTesting(false))
 
             Spacer()
@@ -229,7 +240,7 @@ struct MacPlayerControls: View {
                         .help("Full Screen (double-click)")
                 }
                 .font(.system(size: 17, weight: .semibold))
-                .buttonStyle(.plain)
+                .buttonStyle(PlayerIconButtonStyle())
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
@@ -453,26 +464,32 @@ struct MacUpNext: View {
     let play: () -> Void
     let hide: () -> Void
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             Button(action: play) {
                 ZStack {
-                    ArtworkImage(episode.episodeStillURL(width: 500), maxPixel: 500).frame(width: 190, height: 107)
+                    ArtworkImage(episode.episodeStillURL(width: 400), maxPixel: 400).frame(width: 128, height: 72)
                     Color.black.opacity(0.3)
-                    Image(systemName: "play.fill").font(.title2)
+                    Image(systemName: "play.fill").font(.headline)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
             }
             .buttonStyle(PressScaleStyle())
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Up Next in \(countdown)").font(.caption.weight(.bold)).foregroundStyle(Color.cineraAccent)
-                Text(episode.displayName).font(.headline).lineLimit(2)
-                Text(episode.episodeCode ?? "").font(.caption).foregroundStyle(.white.opacity(0.7))
-                Button("Hide", action: hide).buttonStyle(.link)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Up Next in \(countdown)").font(.caption2.weight(.bold)).foregroundStyle(Color.cineraAccent)
+                Text(episode.displayName).font(.callout.weight(.semibold)).lineLimit(1)
+                Text(episode.episodeCode ?? "").font(.caption2).foregroundStyle(.white.opacity(0.7))
             }
-            .frame(width: 180, alignment: .leading)
+            .frame(width: 140, alignment: .leading)
+            Button(action: hide) {
+                Image(systemName: "xmark").font(.caption.weight(.bold))
+                    .frame(width: 24, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Hide Up Next")
         }
-        .padding(12)
-        .cineraGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(8)
+        .cineraGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -579,4 +596,59 @@ struct WindowAccessor: NSViewRepresentable {
         return v
     }
     func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+/// Player buttons: the whole padded area is clickable, not just the glyph.
+struct PlayerIconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minWidth: 30, minHeight: 30)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+enum MacWindowButtons {
+    /// Title-bar views hidden while the in-window player shows, to restore.
+    nonisolated(unsafe) private static var hidden: [NSView] = []
+
+    /// Shows only the traffic lights over the video: unhides the title bar
+    /// that holds them, but hides everything else in it (sidebar button,
+    /// page title, toolbar items).
+    @MainActor static func show(in window: NSWindow) {
+        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { window.standardWindowButton($0) }
+        guard let bar = buttons.first?.superview else { return }
+        var v: NSView? = bar
+        while let view = v, view !== window.contentView, !(view is NSVisualEffectView) {
+            view.isHidden = false
+            view.alphaValue = 1
+            v = view.superview
+        }
+        for sub in bar.subviews where !buttons.contains(where: { $0 === sub }) && !sub.isHidden {
+            sub.isHidden = true
+            hidden.append(sub)
+        }
+        buttons.forEach { $0.isHidden = false }
+    }
+
+    /// Fades the traffic lights in or out with the player controls.
+    @MainActor static func setVisible(_ visible: Bool, in window: NSWindow) {
+        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { window.standardWindowButton($0) }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = visible ? 0.2 : 0.4
+            buttons.forEach { $0.animator().alphaValue = visible ? 1 : 0 }
+        }
+    }
+
+    /// Puts back what `show` hid (call when the player closes).
+    @MainActor static func restore() {
+        hidden.forEach { $0.isHidden = false }
+        hidden.removeAll()
+        if let w = NSApp.keyWindow ?? NSApp.mainWindow {
+            [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                .compactMap { w.standardWindowButton($0) }.forEach { $0.alphaValue = 1 }
+        }
+    }
 }

@@ -102,6 +102,9 @@ public struct DownloadRecord: Codable, Sendable, Identifiable {
     public var fromRule: Bool
     /// The system is holding the transfer until a suitable network appears.
     public var waitingForNetwork: Bool? = nil
+    /// Which download folder holds this title's files: a `DownloadFolder`
+    /// id, `DownloadFolder.appId` for inside Cinera, nil for older records.
+    public var folderId: String? = nil
 
     public var seriesId: String? { item.seriesId }
     public var isComplete: Bool { state == .completed }
@@ -164,4 +167,13 @@ public struct SyncRule: Codable, Sendable, Identifiable, Equatable {
 
 public extension Int64 {
     var byteString: String { ByteCountFormatter.string(fromByteCount: self, countStyle: .file) }
+}
+
+/// A folder downloads can be stored in (Mac: e.g. an external drive).
+public struct DownloadFolder: Codable, Sendable, Identifiable, Hashable {
+    /// Id used for Cinera's own storage.
+    public static let appId = "app"
+    public var id: String
+    public var name: String
+    public var bookmark: Data
 }

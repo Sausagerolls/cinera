@@ -50,8 +50,21 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @MainActor private static var watchingVolumes = false
+
     func applicationDidBecomeActive(_ notification: Notification) {
         Task { @MainActor in
+            DownloadManager.shared.refreshFolders()
+            if !Self.watchingVolumes {
+                Self.watchingVolumes = true
+                let nc = NSWorkspace.shared.notificationCenter
+                for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+                    nc.addObserver(forName: name, object: nil, queue: .main) { _ in
+                        MainActor.assumeIsolated { DownloadManager.shared.refreshFolders() }
+                    }
+                }
+            }
+            LibraryStore.shared.refreshIfStale()
             Connectivity.shared.recheck()
             await OfflineProgressQueue.shared.flush()
             await DownloadManager.shared.applyRules()

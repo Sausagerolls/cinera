@@ -314,8 +314,8 @@ struct UpNextCard: View {
         HStack(spacing: 14) {
             Button(action: play) {
                 ZStack {
-                    ArtworkImage(episode.episodeStillURL(width: 500), maxPixel: 500)
-                        .frame(width: 168, height: 94)
+                    ArtworkImage(episode.episodeStillURL(width: 400), maxPixel: 400)
+                        .frame(width: 112, height: 63)
                     Color.black.opacity(0.3)
                     ZStack {
                         Circle().stroke(.white.opacity(0.3), lineWidth: 3)
@@ -325,21 +325,26 @@ struct UpNextCard: View {
                             .animation(.linear(duration: 1), value: countdown)
                         Image(systemName: "play.fill").font(.headline)
                     }
-                    .frame(width: 44, height: 44)
+                    .frame(width: 32, height: 32)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(PressScaleStyle())
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Up Next in \(countdown)").font(.caption.weight(.semibold)).foregroundStyle(Color.cineraAccent)
-                Text(episode.displayName).font(.subheadline.weight(.semibold)).lineLimit(2)
-                Text(episode.episodeCode ?? "").font(.caption).foregroundStyle(.white.opacity(0.7))
-                Button("Hide", action: dismiss).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Up Next in \(countdown)").font(.caption2.weight(.semibold)).foregroundStyle(Color.cineraAccent)
+                Text(episode.displayName).font(.footnote.weight(.semibold)).lineLimit(1)
+                Text(episode.episodeCode ?? "").font(.caption2).foregroundStyle(.white.opacity(0.7))
             }
-            .frame(width: 170, alignment: .leading)
+            .frame(width: 120, alignment: .leading)
+            Button(action: dismiss) {
+                Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.8))
+                    .frame(width: 26, height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Hide Up Next")
         }
-        .padding(12)
-        .cineraGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(8)
+        .cineraGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .foregroundStyle(.white)
     }
 }

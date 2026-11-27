@@ -20,11 +20,13 @@ struct CineraApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
+                DownloadManager.shared.appWillLeaveForeground()
                 AppDelegate.scheduleSmartSync()
                 ShareClient.shared.stop()
             }
             if phase == .active {
                 ShareClient.shared.start()
+                LibraryStore.shared.refreshIfStale()
                 Connectivity.shared.recheck()
                 Task {
                     await OfflineProgressQueue.shared.flush()
@@ -99,18 +101,49 @@ final class PlayerPresenter {
         let item: BaseItem
         let startAt: TimeInterval?
         var queue: [BaseItem] = []
+        /// Reopening a player that's carrying on in picture in picture.
+        var resume: (controller: PlayerController, pip: PiPState)?
     }
 
     var request: Request?
+    /// Playback carrying on in picture in picture after the player closed.
+    private var parked: (controller: PlayerController, pip: PiPState)?
 
     func play(_ item: BaseItem, from start: TimeInterval? = nil) {
+        endPictureInPicture()
         request = Request(item: item, startAt: start)
     }
 
     /// Plays `items` in order starting at `index` (a playlist).
     func play(queue items: [BaseItem], at index: Int = 0) {
         guard items.indices.contains(index) else { return }
+        endPictureInPicture()
         request = Request(item: items[index], startAt: nil, queue: items)
+    }
+
+    /// The player closed because picture in picture started: keep playback
+    /// alive, reopen the player if PiP asks to go back to full screen, and
+    /// stop everything if the PiP window is closed.
+    func park(_ controller: PlayerController, _ pip: PiPState) {
+        parked = (controller, pip)
+        pip.onRestore = { [weak self] done in
+            guard let self else { done(false); return }
+            self.parked = nil
+            self.request = Request(item: controller.item, startAt: nil, resume: (controller, pip))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { done(true) }
+        }
+        pip.onClosed = { [weak self] in
+            self?.parked = nil
+            Task { await controller.stop() }
+        }
+    }
+
+    private func endPictureInPicture() {
+        guard let p = parked else { return }
+        parked = nil
+        p.pip.onClosed = nil
+        p.pip.controller?.stopPictureInPicture()
+        Task { await p.controller.stop() }
     }
 }
 

@@ -29,11 +29,42 @@ struct DownloadsView: View {
                             .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
                     }
 
+                    Section {
+                        Picker("Simultaneous Downloads", selection: Binding(
+                            get: { DownloadManager.shared.maxConcurrent },
+                            set: { DownloadManager.shared.maxConcurrent = $0 })) {
+                            ForEach(1...6, id: \.self) { Text("\($0)").tag($0) }
+                        }
+                        Picker("Maximum Space", selection: Binding(
+                            get: { DownloadManager.shared.storageLimitGB },
+                            set: { DownloadManager.shared.storageLimitGB = $0 })) {
+                            ForEach(DownloadManager.storageLimitChoices, id: \.self) { Text(DownloadManager.storageLimitLabel($0)).tag($0) }
+                        }
+                    } footer: {
+                        let held = DownloadManager.shared.heldForSpace.count
+                        if held > 0 {
+                            Text("\(held) download\(held == 1 ? " is" : "s are") waiting: the space limit is reached. Delete downloads or raise the limit.")
+                                .foregroundStyle(.orange)
+                        } else {
+                            Text("Extra downloads wait their turn, paused where they got to. Downloads that would go over the maximum space wait until there's room.")
+                        }
+                    }
+
                     MacShareSection()
 
                     if !dl.activeDownloads.isEmpty {
-                        Section("Downloading") {
+                        Section {
                             ForEach(dl.activeDownloads) { r in DownloadRow(record: r) }
+                        } header: {
+                            HStack {
+                                Text(dl.allPaused ? "Downloads Paused" : "Downloading")
+                                Spacer()
+                                Button(dl.allPaused ? "Resume All" : "Pause All") {
+                                    dl.allPaused ? dl.resumeAll() : dl.pauseAll()
+                                }
+                                .font(.footnote.weight(.semibold))
+                                .textCase(nil)
+                            }
                         }
                     }
                     if !shows.isEmpty {
@@ -60,6 +91,14 @@ struct DownloadsView: View {
         }
         .navigationTitle("Downloads")
         .toolbar {
+            if dl.allPaused || !dl.activeDownloads.isEmpty {
+                Button {
+                    dl.allPaused ? dl.resumeAll() : dl.pauseAll()
+                } label: {
+                    Image(systemName: dl.allPaused ? "play.circle" : "pause.circle")
+                }
+                .accessibilityLabel(dl.allPaused ? "Resume Downloads" : "Pause Downloads")
+            }
             if !dl.records.isEmpty {
                 Menu {
                     Button("Remove Watched", systemImage: "eye.slash") { dl.deleteWatched() }

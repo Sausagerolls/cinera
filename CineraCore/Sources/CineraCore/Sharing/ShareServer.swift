@@ -146,7 +146,7 @@ public final class ShareServer {
         case ("sub", 4):
             guard let index = Int(parts[3]),
                   let sub = dm.record(for: parts[2])?.subtitles.first(where: { $0.streamIndex == index }) else { return .status(404) }
-            return .file(DownloadManager.directory.appendingPathComponent(sub.fileName), type: "text/vtt")
+            return dm.subtitleFile(for: parts[2], index: index).map { .file($0, type: "text/vtt") } ?? .status(404)
         default:
             return .status(404)
         }

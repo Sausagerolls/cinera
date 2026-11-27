@@ -59,9 +59,23 @@ public enum OfflineCatalog {
     }
 
     #if os(iOS)
+    /// Titles on the Mac, with watch progress made on this device applied.
     private static var remoteTitles: [BaseItem] {
         guard ShareClient.shared.isConnected else { return [] }
-        return (ShareClient.shared.library?.titles ?? []).map(\.item)
+        let local = DownloadManager.shared.watchState
+        return (ShareClient.shared.library?.titles ?? []).map { t in
+            var item = t.item
+            if let ud = local[item.id] {
+                var merged = item.userData ?? UserItemData()
+                merged.playbackPositionTicks = ud.playbackPositionTicks
+                merged.played = ud.played ?? merged.played
+                if let rt = item.runtime, rt > 0, ud.played != true, let ticks = ud.playbackPositionTicks {
+                    merged.playedPercentage = Double(ticks) / 10_000_000 / rt * 100
+                } else if ud.played == true { merged.playedPercentage = nil }
+                item.userData = merged
+            }
+            return item
+        }
     }
     #endif
 

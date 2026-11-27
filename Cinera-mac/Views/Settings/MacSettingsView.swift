@@ -228,20 +228,50 @@ private struct DownloadsPane: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "Use Folder"
-        if panel.runModal() == .OK, let url = panel.url { move(url) }
-    }
-
-    private func move(_ url: URL?) {
-        do { try DownloadManager.shared.moveDownloads(to: url); folderError = nil }
-        catch { folderError = error.localizedDescription }
+        panel.prompt = "Add Folder"
+        if panel.runModal() == .OK, let url = panel.url {
+            do { try DownloadManager.shared.addFolder(url); folderError = nil }
+            catch { folderError = error.localizedDescription }
+        }
     }
 
     var body: some View {
         @Bindable var dl = DownloadManager.shared
         Form {
             Picker("Default quality", selection: $dl.defaultQuality) { ForEach(DownloadQuality.allCases) { Text($0.label).tag($0) } }
+            Picker("Simultaneous downloads", selection: $dl.maxConcurrent) {
+                ForEach(1...6, id: \.self) { Text("\($0)").tag($0) }
+            }
+            Picker("Maximum space for downloads", selection: $dl.storageLimitGB) {
+                ForEach(DownloadManager.storageLimitChoices, id: \.self) { Text(DownloadManager.storageLimitLabel($0)).tag($0) }
+            }
+            if !dl.heldForSpace.isEmpty {
+                Label("\(dl.heldForSpace.count) download\(dl.heldForSpace.count == 1 ? " is" : "s are") waiting: the space limit is reached. Delete downloads or raise the limit.",
+                      systemImage: "externaldrive.badge.exclamationmark")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             Toggle("Download on metered networks", isOn: $dl.allowCellular)
+            Section {
+                let server = ShareServer.shared
+                Toggle("Share downloads with iPhone and iPad", isOn: Binding(get: { server.enabled }, set: { server.enabled = $0 }))
+                    .disabled(!ProStore.shared.isPro)
+                if ProStore.shared.isPro && server.enabled {
+                    LabeledContent("Status") {
+                        if let e = server.lastError { Text(e).foregroundStyle(.orange) }
+                        else if server.isRunning {
+                            Text(server.recentClients > 0 ? "Sharing with \(server.recentClients) device\(server.recentClients == 1 ? "" : "s")" : "Sharing on your network")
+                                .foregroundStyle(.green)
+                        } else { Text("Starting…").foregroundStyle(.secondary) }
+                    }
+                    LabeledContent("Titles shared", value: "\(DownloadManager.shared.shareSnapshot().titles.count)")
+                    Button("Reset Pairing Key…") { MediaShare.resetKey(); ShareServer.shared.refresh() }
+                }
+            } header: {
+                HStack { Text("iPhone & iPad Sharing"); if !ProStore.shared.isPro { ProBadge() } }
+            } footer: {
+                Text("Your iPhone and iPad can play anything downloaded here when they're on the same network — no Jellyfin server needed, even in Offline Mode. Pairing happens through iCloud, so only your devices can connect.")
+                    .foregroundStyle(.secondary)
+            }
             Section("Smart Sync") {
                 Toggle("Only while plugged in and not on a metered network", isOn: $dl.syncOnlyWhenCharging)
                     .disabled(!ProStore.shared.isPro)
@@ -255,24 +285,24 @@ private struct DownloadsPane: View {
                 }
             }
             Section {
-                LabeledContent("Location") {
-                    Text(DownloadManager.usesCustomFolder ? DownloadManager.directory.path : "Inside Cinera")
-                        .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                FolderRow(id: DownloadFolder.appId, name: "Inside Cinera", url: DownloadManager.appDirectory, removable: false)
+                ForEach(dl.folders) { f in
+                    FolderRow(id: f.id, name: f.name, url: dl.url(ofFolder: f.id), removable: true)
                 }
                 HStack {
-                    Button("Choose Folder…") { if ProStore.shared.isPro { chooseFolder() } else { paywall = true } }
+                    Button("Add Folder…") { if ProStore.shared.isPro { chooseFolder() } else { paywall = true } }
                     if !ProStore.shared.isPro { ProBadge() }
-                    if DownloadManager.usesCustomFolder { Button("Use Default") { move(nil) } }
                 }
                 if let folderError { Text(folderError).foregroundStyle(.red).font(.caption) }
-            } header: { Text("Download Folder") } footer: {
-                Text("Keep downloads on an external drive. Existing downloads move with them.").foregroundStyle(.secondary)
+            } header: { Text("Download Folders") } footer: {
+                Text("New downloads go to the folder marked as default. Downloads stay where they were saved; a folder can be removed once it's empty.")
+                    .foregroundStyle(.secondary)
             }
             Section("Storage") {
                 LabeledContent("Used by Cinera", value: dl.totalBytes.byteString)
                 LabeledContent("Available", value: DownloadManager.availableBytes?.byteString ?? "—")
                 HStack {
-                    Button("Show in Finder") { NSWorkspace.shared.open(DownloadManager.directory) }
+                    Button("Show in Finder") { NSWorkspace.shared.open(DownloadManager.shared.url(ofFolder: DownloadManager.shared.defaultFolderId ?? DownloadFolder.appId) ?? DownloadManager.appDirectory) }
                     Button("Remove Watched") { dl.deleteWatched() }
                     Button("Remove All", role: .destructive) { dl.deleteAll() }
                 }
@@ -353,27 +383,6 @@ private struct ProPane: View {
                 Button("Unlock Cinera Pro…") { paywall = true }
                 Button("Restore Purchases") { Task { await pro.restore() } }
             }
-            Section {
-                let server = ShareServer.shared
-                Toggle("Share downloads with iPhone and iPad", isOn: Binding(get: { server.enabled }, set: { server.enabled = $0 }))
-                    .disabled(!pro.isPro)
-                if pro.isPro && server.enabled {
-                    LabeledContent("Status") {
-                        if let e = server.lastError { Text(e).foregroundStyle(.orange) }
-                        else if server.isRunning {
-                            Text(server.recentClients > 0 ? "Sharing with \(server.recentClients) device\(server.recentClients == 1 ? "" : "s")" : "Sharing on your network")
-                                .foregroundStyle(.green)
-                        } else { Text("Starting…").foregroundStyle(.secondary) }
-                    }
-                    LabeledContent("Titles shared", value: "\(DownloadManager.shared.shareSnapshot().titles.count)")
-                    Button("Reset Pairing Key…") { MediaShare.resetKey(); ShareServer.shared.refresh() }
-                }
-            } header: {
-                HStack { Text("iPhone & iPad Sharing"); if !pro.isPro { ProBadge() } }
-            } footer: {
-                Text("Your iPhone and iPad can play anything downloaded here when they're on the same network — no Jellyfin server needed, even in Offline Mode. Pairing happens through iCloud, so only your devices can connect.")
-                    .foregroundStyle(.secondary)
-            }
             #if DEBUG
             @Bindable var p = pro
             Toggle("Simulate Pro (Debug)", isOn: $p.simulatePro)
@@ -381,5 +390,47 @@ private struct ProPane: View {
         }
         .formStyle(.grouped)
         .sheet(isPresented: $paywall) { MacPaywall() }
+    }
+}
+
+/// One download folder: default choice, usage, Finder, remove.
+private struct FolderRow: View {
+    let id: String
+    let name: String
+    let url: URL?
+    let removable: Bool
+
+    var body: some View {
+        let dl = DownloadManager.shared
+        let isDefault = (dl.defaultFolderId ?? DownloadFolder.appId) == id
+        let count = dl.downloadCount(inFolder: id)
+        HStack(spacing: 10) {
+            Button { dl.defaultFolderId = id == DownloadFolder.appId ? nil : id } label: {
+                Image(systemName: isDefault ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(isDefault ? Color.cineraAccent : .secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Use for new downloads")
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(name)
+                    if isDefault { Text("Default").font(.caption2.weight(.semibold)).foregroundStyle(Color.cineraAccent) }
+                }
+                Text(url == nil ? "Not available. Is the drive connected?"
+                     : "\(count) download\(count == 1 ? "" : "s") · \(dl.bytes(inFolder: id).byteString)")
+                    .font(.caption).foregroundStyle(url == nil ? .orange : .secondary)
+            }
+            Spacer()
+            if let url {
+                Button { NSWorkspace.shared.open(url) } label: { Image(systemName: "folder") }
+                    .buttonStyle(.borderless).help("Show in Finder")
+            }
+            if removable {
+                Button(role: .destructive) { dl.removeFolder(id) } label: { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless)
+                    .disabled(count > 0)
+                    .help(count > 0 ? "Remove or move its downloads first" : "Remove folder")
+            }
+        }
     }
 }

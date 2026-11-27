@@ -318,6 +318,9 @@ struct DownloadSettingsView: View {
                 Picker("Default Quality", selection: $dl.defaultQuality) {
                     ForEach(DownloadQuality.allCases) { Text($0.label).tag($0) }
                 }
+                Picker("Simultaneous Downloads", selection: $dl.maxConcurrent) {
+                    ForEach(1...6, id: \.self) { Text("\($0)").tag($0) }
+                }
                 Toggle("Download on Cellular", isOn: $dl.allowCellular)
             } footer: {
                 Text("Downloads continue in the background, even when Cinera is closed.")
@@ -381,6 +384,7 @@ struct LibrariesSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @State private var showPaywall = false
+    @AppStorage("ipad.sidebarLayout") private var sidebarLayout = false
     var body: some View {
         let theme = Theme.shared
         Form {
@@ -408,6 +412,14 @@ struct AppearanceSettingsView: View {
                 }
                 .padding(.vertical, 8)
             } header: { Text("Accent Colour") }
+
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                Section {
+                    Toggle("Sidebar Navigation", isOn: $sidebarLayout)
+                } footer: {
+                    Text("Off: tabs along the bottom like iPhone. On: a sidebar with every library, better on larger iPads.")
+                }
+            }
 
             Section {
                 Toggle(isOn: Binding(get: { PlayerPreferences.shared.trueBlack && ProStore.shared.isPro },

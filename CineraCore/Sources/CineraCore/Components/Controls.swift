@@ -132,3 +132,17 @@ public struct TitleLogo: View {
     }
 }
 
+
+public extension View {
+    /// Fades the left and right edges, for horizontally scrolling rows, so
+    /// content softly disappears instead of being cut off at a hard edge.
+    func fadedEdges(_ width: CGFloat = 28) -> some View {
+        mask {
+            HStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: width)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: width)
+            }
+        }
+    }
+}

@@ -103,6 +103,7 @@ struct MacRail: View {
     @Environment(\.play) private var play
     @State private var position = ScrollPosition(idType: String.self)
     @State private var hovering = false
+    @State private var hideTask: Task<Void, Never>?
 
     var body: some View {
         if !items.isEmpty {
@@ -138,7 +139,22 @@ struct MacRail: View {
                 .scrollPosition($position)
                 .scrollClipDisabled()
             }
-            .onHover { h in withAnimation(.easeOut(duration: 0.2)) { hovering = h } }
+            // Whole row area counts (gaps and the header too), so the arrows
+            // stay while the pointer moves from the cards up to them. Hiding
+            // waits a moment so a quick pass over a gap doesn't flicker them.
+            .contentShape(Rectangle())
+            .onHover { h in
+                hideTask?.cancel()
+                if h {
+                    withAnimation(.easeOut(duration: 0.2)) { hovering = true }
+                } else {
+                    hideTask = Task {
+                        try? await Task.sleep(for: .milliseconds(600))
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeOut(duration: 0.25)) { hovering = false }
+                    }
+                }
+            }
         }
     }
 
@@ -376,6 +392,10 @@ struct MacCustomRowEditor: View {
                 Picker("Source", selection: $row.playlistId) {
                     Text("Filters").tag(String?.none)
                     ForEach(playlists) { Text("Playlist: \($0.displayName)").tag(String?.some($0.id)) }
+                }
+                if row.playlistId != nil {
+                    Toggle("Only Unwatched", isOn: Binding(get: { row.watch == .unwatched },
+                                                           set: { row.watch = $0 ? .unwatched : .all }))
                 }
                 Toggle("Films", isOn: $row.showsFilms)
                 Toggle("TV Shows", isOn: $row.showsShows)

@@ -11,17 +11,30 @@ struct PlayerScreen: View {
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
     @State private var fill = false
-    @State private var pip = PiPState()
+    @State private var pip: PiPState
     @State private var showInfo = false
     @State private var showTools = false
+    @State private var leavingForPiP = false
+    @State private var closing = false
+    private let resuming: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(PlayerPresenter.self) private var presenter
 
-    init(item: BaseItem, startAt: TimeInterval?, queue: [BaseItem] = []) {
+    init(item: BaseItem, startAt: TimeInterval?, queue: [BaseItem] = [],
+         resume: (controller: PlayerController, pip: PiPState)? = nil) {
         self.item = item
         self.startAt = startAt
-        let c = PlayerController(item: item)
-        c.queue = queue
-        _controller = State(initialValue: c)
+        if let resume {
+            _controller = State(initialValue: resume.controller)
+            _pip = State(initialValue: resume.pip)
+            resuming = true
+        } else {
+            let c = PlayerController(item: item)
+            c.queue = queue
+            _controller = State(initialValue: c)
+            _pip = State(initialValue: PiPState())
+            resuming = false
+        }
     }
 
     var body: some View {
@@ -94,12 +107,23 @@ struct PlayerScreen: View {
             UIApplication.shared.isIdleTimerDisabled = true
         }
         .task {
-            await controller.start(at: startAt)
+            // Picture in picture: close the full-screen player and carry on
+            // in the floating window.
+            pip.onStart = {
+                leavingForPiP = true
+                presenter.park(controller, pip)
+                dismiss()
+            }
+            if !resuming { await controller.start(at: startAt) }
             scheduleHide()
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             AppDelegate.setOrientation(.portrait)
+            // Swiped closed while not in PiP: stop like the close button.
+            if !closing && !leavingForPiP && !pip.isActive && !controller.didFinish {
+                Task { await controller.stop() }
+            }
         }
         .onChange(of: controller.didFinish) { _, done in if done { close() } }
         .onChange(of: controller.isPlaying) { _, playing in
@@ -122,6 +146,7 @@ struct PlayerScreen: View {
     }
 
     private func close() {
+        closing = true
         Task {
             await controller.stop()
             dismiss()
@@ -136,14 +161,34 @@ final class PiPState: NSObject, AVPictureInPictureControllerDelegate {
     var controller: AVPictureInPictureController?
     var isActive = false
     var isPossible = false
+    /// The video view, kept alive so PiP continues after the player closes.
+    @ObservationIgnored var layerView: VideoSurface.LayerView?
+    @ObservationIgnored var onStart: (() -> Void)?
+    @ObservationIgnored var onRestore: ((@escaping (Bool) -> Void) -> Void)?
+    @ObservationIgnored var onClosed: (() -> Void)?
+    @ObservationIgnored private var restoring = false
 
     func toggle() {
         guard let c = controller else { return }
         c.isPictureInPictureActive ? c.stopPictureInPicture() : c.startPictureInPicture()
     }
 
-    func pictureInPictureControllerDidStartPictureInPicture(_ c: AVPictureInPictureController) { isActive = true }
-    func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) { isActive = false }
+    func pictureInPictureControllerDidStartPictureInPicture(_ c: AVPictureInPictureController) {
+        isActive = true
+        onStart?()
+    }
+
+    func pictureInPictureController(_ c: AVPictureInPictureController,
+                                    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
+        restoring = true
+        if let onRestore { onRestore(done) } else { done(true) }
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
+        isActive = false
+        if !restoring { onClosed?() }
+        restoring = false
+    }
 }
 
 /// AVPlayerLayer host. AVPlayerLayer renders HDR / Dolby Vision on capable
@@ -159,7 +204,10 @@ struct VideoSurface: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> LayerView {
+        // Reopened from PiP: reuse the same view so the video carries on.
+        if let existing = pip.layerView { return existing }
         let v = LayerView()
+        pip.layerView = v
         v.backgroundColor = .black
         v.playerLayer.player = player
         v.playerLayer.videoGravity = .resizeAspect

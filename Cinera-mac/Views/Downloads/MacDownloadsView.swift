@@ -17,7 +17,10 @@ struct MacDownloadsView: View {
                         .padding(.top, 60)
                 }
                 if !dl.activeDownloads.isEmpty {
-                    group("Downloading") { ForEach(dl.activeDownloads) { MacDownloadRow(record: $0) } }
+                    group(dl.allPaused ? "Downloads Paused" : "Downloading",
+                          subtitle: dl.allPaused ? "Nothing downloads until you resume." : nil) {
+                        ForEach(dl.activeDownloads) { MacDownloadRow(record: $0) }
+                    }
                 }
                 ForEach(shows) { s in
                     let eps = dl.episodes(forSeries: s.id).filter { !$0.state.isActive }
@@ -35,6 +38,15 @@ struct MacDownloadsView: View {
         }
         .navigationTitle("Downloads")
         .toolbar {
+            if dl.allPaused || !dl.activeDownloads.isEmpty {
+                Button {
+                    dl.allPaused ? dl.resumeAll() : dl.pauseAll()
+                } label: {
+                    Label(dl.allPaused ? "Resume Downloads" : "Pause Downloads",
+                          systemImage: dl.allPaused ? "play.circle" : "pause.circle")
+                }
+                .help(dl.allPaused ? "Resume Downloads" : "Pause All Downloads")
+            }
             Menu {
                 Button("Remove Watched") { dl.deleteWatched() }
                 Button("Remove All Downloads", role: .destructive) { dl.deleteAll() }

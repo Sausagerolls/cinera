@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 import Observation
 
 /// Offline sync: downloads films and episodes (original or converted),
@@ -14,10 +17,45 @@ public final class DownloadManager {
     public private(set) var containers: [String: BaseItem] = [:]
     public private(set) var rules: [String: SyncRule] = [:]
 
-    public var maxConcurrent = 2
+    /// How many titles download at the same time (1–6).
+    public var maxConcurrent: Int {
+        didSet {
+            UserDefaults.standard.set(maxConcurrent, forKey: "dl.maxConcurrent")
+            enforceLimit()
+            pump()   // a higher limit starts queued downloads now
+        }
+    }
     public var allowCellular: Bool {
         didSet { UserDefaults.standard.set(allowCellular, forKey: "dl.cellular") }
     }
+
+    /// Most space downloads may use, in GB (0 = no limit). Downloads that
+    /// would go over it wait in the queue.
+    public var storageLimitGB: Int = UserDefaults.standard.integer(forKey: "dl.storageLimitGB") {
+        didSet {
+            UserDefaults.standard.set(storageLimitGB, forKey: "dl.storageLimitGB")
+            pump()
+        }
+    }
+    public static let storageLimitChoices = [0, 5, 10, 25, 50, 100, 200, 500, 1000, 2000]
+    public static func storageLimitLabel(_ gb: Int) -> String {
+        gb == 0 ? "No Limit" : gb >= 1000 ? "\(gb / 1000) TB" : "\(gb) GB"
+    }
+    private var storageLimitBytes: Int64? { storageLimitGB > 0 ? Int64(storageLimitGB) * 1_000_000_000 : nil }
+
+    /// Space taken by finished downloads plus what running ones will need.
+    public var committedBytes: Int64 {
+        records.values.reduce(0) { sum, r in
+            switch r.state {
+            case .completed: return sum + max(r.bytesWritten, 0)
+            case .preparing, .downloading: return sum + max(r.bytesExpected, r.bytesWritten, 0)
+            default: return sum
+            }
+        }
+    }
+
+    /// Queued downloads held back because they'd go over the space limit.
+    public private(set) var heldForSpace: Set<String> = []
     public var defaultQuality: DownloadQuality {
         didSet { UserDefaults.standard.set(defaultQuality.rawValue, forKey: "dl.quality") }
     }
@@ -33,7 +71,7 @@ public final class DownloadManager {
         #if os(iOS)
         cfg.sessionSendsLaunchEvents = true
         #endif
-        cfg.httpMaximumConnectionsPerHost = 4
+        cfg.httpMaximumConnectionsPerHost = 6
         cfg.timeoutIntervalForResource = 60 * 60 * 24
         return URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
     }()
@@ -78,9 +116,96 @@ public final class DownloadManager {
         #endif
     }()
 
-    /// Where media, subtitles and artwork are stored.
-    nonisolated public static var directory: URL { customDirectory ?? appDirectory }
-    public static var usesCustomFolder: Bool { customDirectory != nil }
+    /// Where older records (from before multiple folders) keep their files.
+    nonisolated static var legacyDirectory: URL { customDirectory ?? appDirectory }
+
+    // MARK: Folders
+
+    /// Extra download folders (Mac, Pro). Inside Cinera is always available.
+    public private(set) var folders: [DownloadFolder] = {
+        guard let d = UserDefaults.standard.data(forKey: "dl.folders") else { return [] }
+        return (try? JSONDecoder().decode([DownloadFolder].self, from: d)) ?? []
+    }()
+    /// Where new downloads go (nil = inside Cinera).
+    public var defaultFolderId: String? = UserDefaults.standard.string(forKey: "dl.defaultFolder") {
+        didSet { UserDefaults.standard.set(defaultFolderId, forKey: "dl.defaultFolder") }
+    }
+    @ObservationIgnored private var resolvedFolders: [String: URL] = [:]
+
+    private func persistFolders() {
+        if let d = try? JSONEncoder().encode(folders) { UserDefaults.standard.set(d, forKey: "dl.folders") }
+    }
+
+    /// The folder's location, with sandbox access started (nil if missing,
+    /// e.g. a drive that isn't connected).
+    public func url(ofFolder id: String) -> URL? {
+        if id == DownloadFolder.appId { return Self.appDirectory }
+        if let u = resolvedFolders[id] { return u }
+        guard let f = folders.first(where: { $0.id == id }) else { return nil }
+        var stale = false
+        #if os(macOS)
+        guard let u = try? URL(resolvingBookmarkData: f.bookmark, options: .withSecurityScope, relativeTo: nil,
+                               bookmarkDataIsStale: &stale) else { return nil }
+        _ = u.startAccessingSecurityScopedResource()
+        #else
+        guard let u = try? URL(resolvingBookmarkData: f.bookmark, bookmarkDataIsStale: &stale) else { return nil }
+        #endif
+        resolvedFolders[id] = u
+        return u
+    }
+
+    /// Folder holding a record's files.
+    func folderURL(_ r: DownloadRecord) -> URL {
+        guard let id = r.folderId else { return Self.legacyDirectory }
+        return url(ofFolder: id) ?? Self.appDirectory
+    }
+
+    #if os(macOS)
+    public func addFolder(_ url: URL) throws {
+        _ = url.startAccessingSecurityScopedResource()
+        let bookmark = try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        let f = DownloadFolder(id: UUID().uuidString, name: url.lastPathComponent, bookmark: bookmark)
+        folders.append(f)
+        resolvedFolders[f.id] = url
+        persistFolders()
+    }
+    #endif
+
+    /// Number of downloads stored in a folder.
+    public func downloadCount(inFolder id: String) -> Int {
+        records.values.filter { ($0.folderId ?? DownloadFolder.appId) == id }.count
+    }
+
+    public func bytes(inFolder id: String) -> Int64 {
+        records.values.filter { ($0.folderId ?? DownloadFolder.appId) == id && $0.isComplete }.reduce(0) { $0 + $1.bytesWritten }
+    }
+
+    /// Removes a folder from the list (only when nothing is stored in it).
+    public func removeFolder(_ id: String) {
+        guard id != DownloadFolder.appId, downloadCount(inFolder: id) == 0 else { return }
+        folders.removeAll { $0.id == id }
+        if let u = resolvedFolders.removeValue(forKey: id) { u.stopAccessingSecurityScopedResource() }
+        if defaultFolderId == id { defaultFolderId = nil }
+        persistFolders()
+    }
+
+    /// Older single custom folder → an entry in the folders list.
+    private func migrateLegacyFolder() {
+        guard let data = UserDefaults.standard.data(forKey: "dl.folderBookmark") else {
+            let legacy = records.filter { $0.value.folderId == nil }.map(\.key)
+            for id in legacy { records[id]?.folderId = DownloadFolder.appId }
+            if !legacy.isEmpty { save() }
+            return
+        }
+        let f = DownloadFolder(id: UUID().uuidString, name: Self.customDirectory?.lastPathComponent ?? "Downloads", bookmark: data)
+        folders.append(f)
+        if let u = Self.customDirectory { resolvedFolders[f.id] = u }
+        defaultFolderId = f.id
+        for (id, r) in records where r.folderId == nil { records[id]?.folderId = f.id }
+        UserDefaults.standard.removeObject(forKey: "dl.folderBookmark")
+        persistFolders()
+        save()
+    }
 
     private static var manifestURL: URL { appDirectory.appendingPathComponent("manifest.json") }
     private static func resumeURL(_ id: String) -> URL { appDirectory.appendingPathComponent("\(id).resume") }
@@ -97,6 +222,8 @@ public final class DownloadManager {
     }
 
     private init() {
+        let saved = UserDefaults.standard.integer(forKey: "dl.maxConcurrent")
+        maxConcurrent = saved == 0 ? 2 : min(max(saved, 1), 6)
         allowCellular = UserDefaults.standard.bool(forKey: "dl.cellular")
         syncOnlyWhenCharging = UserDefaults.standard.bool(forKey: "dl.chargingOnly")
         defaultQuality = DownloadQuality(rawValue: UserDefaults.standard.integer(forKey: "dl.quality")) ?? .original
@@ -106,6 +233,7 @@ public final class DownloadManager {
             containers = m.containers
             rules = m.rules
         }
+        migrateLegacyFolder()
         // Anything mid-flight when the app quit: reattach to its background
         // task if it still exists, otherwise queue it again.
         session.getAllTasks { [weak self] existing in
@@ -118,11 +246,17 @@ public final class DownloadManager {
                 for (id, t) in ids {
                     self.tasks[id] = t
                     self.startedAt[id] = Date()
+                    if t.state == .suspended, self.records[id]?.state == .downloading {
+                        self.records[id]?.state = .queued
+                    }
                     DebugLog.write("[Download] reattached \(id) state=\(t.state.rawValue) received=\(t.countOfBytesReceived)")
                 }
                 for (id, r) in self.records where r.state.isActive && self.tasks[id] == nil {
                     self.records[id]?.state = .queued
                 }
+                Self.cleanTemporaryFiles(activeTasks: ids.count)
+                if self.allPaused { self.suspendRunning(reason: "all paused") }
+                self.enforceLimit()
                 self.pump()
                 if !self.activeDownloads.isEmpty { self.startWatchdog() }
             }
@@ -149,22 +283,33 @@ public final class DownloadManager {
 
     public func localFile(for id: String) -> URL? {
         guard let r = records[id], r.isComplete, let f = r.fileName else { return nil }
-        let url = Self.directory.appendingPathComponent(f)
+        let url = folderURL(r).appendingPathComponent(f)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     public func localSubtitles(for id: String) -> [SubtitleOption] {
-        (records[id]?.subtitles ?? []).map {
+        guard let r = records[id] else { return [] }
+        let dir = folderURL(r)
+        return r.subtitles.map {
             SubtitleOption(streamIndex: $0.streamIndex, label: $0.label, language: $0.language,
                            isForced: $0.isForced, isText: true,
-                           url: Self.directory.appendingPathComponent($0.fileName))
+                           url: dir.appendingPathComponent($0.fileName))
         }
     }
 
+    public func subtitleFile(for id: String, index: Int) -> URL? {
+        guard let r = records[id], let s = r.subtitles.first(where: { $0.streamIndex == index }) else { return nil }
+        return folderURL(r).appendingPathComponent(s.fileName)
+    }
+
     public func localArtwork(for id: String, type: ImageType) -> URL? {
-        let name = records[id]?.artwork[type.rawValue] ?? containerArtwork[id]?[type.rawValue]
-        guard let name else { return nil }
-        return Self.directory.appendingPathComponent(name)
+        if let r = records[id], let name = r.artwork[type.rawValue] {
+            return folderURL(r).appendingPathComponent(name)
+        }
+        guard let name = containerArtwork[id]?[type.rawValue] else { return nil }
+        // Show artwork lives inside Cinera (older ones in the legacy folder).
+        let inApp = Self.appDirectory.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: inApp.path) ? inApp : Self.legacyDirectory.appendingPathComponent(name)
     }
 
     private var containerArtwork: [String: [String: String]] {
@@ -175,18 +320,41 @@ public final class DownloadManager {
     /// Downloads belong to the server they came from; lists show only the
     /// signed-in server's (or everything when the server id is unknown).
     private func belongs(_ r: DownloadRecord) -> Bool {
+        // Finished downloads on a drive that isn't connected stay hidden
+        // until it's back (they'd be listed but couldn't play).
+        if r.isComplete, !folderAvailable(r.folderId) { return false }
         guard let mine = Session.shared.serverId, let theirs = r.item.serverId else { return true }
         return mine == theirs
     }
-    private var visibleRecords: [DownloadRecord] { records.values.filter(belongs) }
+
+    /// Whether a download folder can be reached right now.
+    public func folderAvailable(_ id: String?) -> Bool {
+        guard let id, id != DownloadFolder.appId else { return true }
+        guard let u = url(ofFolder: id) else { return false }
+        return FileManager.default.fileExists(atPath: u.path)
+    }
+
+    /// Re-checks folders (drives plugged in or removed).
+    public func refreshFolders() {
+        resolvedFolders.removeAll()
+        folderRevision += 1
+    }
+    /// Bumped when folder availability may have changed, so lists refresh.
+    public private(set) var folderRevision = 0
+    private var visibleRecords: [DownloadRecord] {
+        _ = folderRevision
+        return records.values.filter(belongs)
+    }
 
     public var downloadedMovies: [DownloadRecord] {
         visibleRecords.filter { $0.item.isMovie || ($0.item.type == .video) }.sorted { $0.addedAt > $1.addedAt }
     }
 
     /// Shows with at least one download, as series items.
+    /// Shows with at least one *finished* episode (a show doesn't appear in
+    /// the offline library while its first episode is still downloading).
     public var downloadedSeries: [BaseItem] {
-        let ids = Set(visibleRecords.compactMap(\.seriesId))
+        let ids = Set(visibleRecords.filter(\.isComplete).compactMap(\.seriesId))
         return ids.compactMap { id in
             containers[id] ?? records.values.first { $0.seriesId == id }.map {
                 var s = BaseItem(id: id, name: $0.item.seriesName, type: .series)
@@ -215,7 +383,7 @@ public final class DownloadManager {
     }
 
     public static var availableBytes: Int64? {
-        let values = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        let values = try? appDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return values?.volumeAvailableCapacityForImportantUsage
     }
 
@@ -227,8 +395,23 @@ public final class DownloadManager {
     }
 
     /// Keeps the offline copy's watch state current.
+    /// Watch state for titles played without a download record (streamed
+    /// from the Mac while offline), so lists update before the server knows.
+    public private(set) var watchState: [String: UserItemData] = {
+        guard let d = UserDefaults.standard.data(forKey: "dl.watchState") else { return [:] }
+        return (try? JellyfinCoding.decoder.decode([String: UserItemData].self, from: d)) ?? [:]
+    }()
+
     public func notePosition(_ id: String, position: TimeInterval, played: Bool) {
-        guard records[id] != nil else { return }
+        guard records[id] != nil else {
+            var ud = watchState[id] ?? UserItemData()
+            ud.playbackPositionTicks = played ? 0 : position.ticks
+            ud.played = played || (ud.played ?? false)
+            ud.lastPlayedDate = Date()
+            watchState[id] = ud
+            if let d = try? JellyfinCoding.encoder.encode(watchState) { UserDefaults.standard.set(d, forKey: "dl.watchState") }
+            return
+        }
         var ud = records[id]!.item.userData ?? UserItemData()
         ud.playbackPositionTicks = played ? 0 : position.ticks
         ud.played = played || (ud.played ?? false)
@@ -268,7 +451,7 @@ public final class DownloadManager {
         records[item.id] = DownloadRecord(item: item, quality: q, state: .queued, progress: 0,
                                           bytesWritten: 0, bytesExpected: q.estimatedSize(for: item),
                                           fileName: nil, subtitles: [], artwork: [:], addedAt: Date(),
-                                          fromRule: fromRule)
+                                          fromRule: fromRule, folderId: defaultFolderId ?? DownloadFolder.appId)
         save()
         pump()
     }
@@ -359,12 +542,13 @@ public final class DownloadManager {
         tasks[id] = nil
         if let r = records[id] {
             let fm = FileManager.default
-            if let f = r.fileName { try? fm.removeItem(at: Self.directory.appendingPathComponent(f)) }
-            for s in r.subtitles { try? fm.removeItem(at: Self.directory.appendingPathComponent(s.fileName)) }
-            for a in r.artwork.values { try? fm.removeItem(at: Self.directory.appendingPathComponent(a)) }
+            let dir = folderURL(r)
+            if let f = r.fileName { try? fm.removeItem(at: dir.appendingPathComponent(f)) }
+            for s in r.subtitles { try? fm.removeItem(at: dir.appendingPathComponent(s.fileName)) }
+            for a in r.artwork.values { try? fm.removeItem(at: dir.appendingPathComponent(a)) }
         }
         records[id] = nil
-        try? FileManager.default.removeItem(at: Self.resumeURL(id))
+        Self.discardResumeData(at: Self.resumeURL(id))
         if let sid = containersToPrune() { containers[sid] = nil }
         save()
         pump()
@@ -399,6 +583,13 @@ public final class DownloadManager {
 
     public func retry(_ id: String) {
         guard records[id] != nil else { return }
+        if records[id]?.state == .paused, tasks[id]?.state == .suspended {
+            // Back into the queue; pump continues it when there's a slot.
+            records[id]?.state = .queued
+            save()
+            pump()
+            return
+        }
         let resume = Self.resumeURL(id)
         if records[id]?.state == .paused, let data = try? Data(contentsOf: resume) {
             try? FileManager.default.removeItem(at: resume)
@@ -416,64 +607,160 @@ public final class DownloadManager {
         pump()
     }
 
+    /// Every download paused by the user (kept across launches). Queued and
+    /// new downloads wait until resumed; transfers keep their progress.
+    public private(set) var allPaused: Bool = UserDefaults.standard.bool(forKey: "dl.allPaused")
+
+    public func pauseAll() {
+        allPaused = true
+        UserDefaults.standard.set(true, forKey: "dl.allPaused")
+        suspendRunning(reason: "all paused")
+        save()
+    }
+
+    public func resumeAll() {
+        allPaused = false
+        UserDefaults.standard.set(false, forKey: "dl.allPaused")
+        DebugLog.write("[Download] resumed all")
+        pump()
+    }
+
+    /// Suspends running transfers and puts them back in the queue.
+    private func suspendRunning(reason: String) {
+        for r in records.values where r.state == .downloading || r.state == .preparing {
+            tasks[r.id]?.suspend()
+            startedAt[r.id] = nil
+            records[r.id]?.state = .queued
+            DebugLog.write("[Download] \(r.id) suspended (\(reason))")
+        }
+    }
+
     public func pause(_ id: String) {
-        let url = Self.resumeURL(id)
-        tasks[id]?.cancel(byProducingResumeData: { data in
-            if let data { try? data.write(to: url) }
-        })
-        tasks[id] = nil
+        // Suspend so the transfer keeps its progress (works for converted
+        // downloads too, which can't be resumed from saved data).
+        tasks[id]?.suspend()
+        startedAt[id] = nil
         records[id]?.state = .paused
         save()
         pump()
     }
 
-    #if os(macOS)
-    /// Moves every download to a new folder (e.g. an external drive) and
-    /// stores it there from now on. Pass nil to go back to the default.
-    public func moveDownloads(to folder: URL?) throws {
+
+    // MARK: Temporary files
+
+    /// Removes partial-download files nothing will ever finish:
+    /// - normal-session temp files from an earlier launch (those transfers
+    ///   ended when the app quit);
+    /// - the system's background download folder, when no transfer is left.
+    nonisolated static func cleanTemporaryFiles(activeTasks: Int) {
         let fm = FileManager.default
-        let target = folder ?? Self.appDirectory
-        if let folder {
-            _ = folder.startAccessingSecurityScopedResource()
-            let bookmark = try folder.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-            UserDefaults.standard.set(bookmark, forKey: "dl.folderBookmark")
-        } else {
-            UserDefaults.standard.removeObject(forKey: "dl.folderBookmark")
+        var freed: Int64 = 0
+        func sweep(_ dir: URL) {
+            guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return }
+            for f in files where f.lastPathComponent.hasPrefix("CFNetworkDownload") {
+                freed += Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                try? fm.removeItem(at: f)
+            }
         }
-        let old = Self.directory
-        guard old.standardizedFileURL != target.standardizedFileURL else { return }
-        var names: [String] = []
-        for r in records.values {
-            if let f = r.fileName { names.append(f) }
-            names += r.subtitles.map(\.fileName) + Array(r.artwork.values)
+        sweep(fm.temporaryDirectory)
+        if activeTasks == 0 {
+            let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            sweep(caches.appendingPathComponent("com.apple.nsurlsessiond/Downloads/\(Bundle.main.bundleIdentifier ?? "")"))
         }
-        names += containerArtwork.values.flatMap { Array($0.values) }
-        for n in Set(names) {
-            let from = old.appendingPathComponent(n), to = target.appendingPathComponent(n)
-            guard fm.fileExists(atPath: from.path) else { continue }
-            try? fm.removeItem(at: to)
-            try fm.moveItem(at: from, to: to)
-        }
-        Self.customDirectory = folder
+        if freed > 0 { DebugLog.write("[Download] cleared \(freed.byteString) of leftover partial files") }
     }
-    #endif
+
+    /// Deletes the partial file behind saved resume data we won't use.
+    nonisolated static func discardResumeData(at url: URL) {
+        if let data = try? Data(contentsOf: url),
+           let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+            let tmp = FileManager.default.temporaryDirectory
+            for key in ["NSURLSessionResumeInfoLocalPath", "NSURLSessionResumeInfoTempFileName"] {
+                guard let v = plist[key] as? String else { continue }
+                let path = v.hasPrefix("/") ? URL(fileURLWithPath: v) : tmp.appendingPathComponent(v)
+                try? FileManager.default.removeItem(at: path)
+            }
+        }
+        try? FileManager.default.removeItem(at: url)
+    }
 
     // MARK: Queue
 
+    /// Over the limit (it was lowered): the most recently added running
+    /// downloads go back in the queue, keeping what they've downloaded.
+    private func enforceLimit() {
+        let running = records.values
+            .filter { $0.state == .downloading || $0.state == .preparing }
+            .sorted { $0.addedAt < $1.addedAt }
+        guard running.count > maxConcurrent else { return }
+        for r in running.dropFirst(maxConcurrent) {
+            // Suspend, don't cancel: the transfer keeps everything received
+            // and continues from the same byte. (Converted downloads can't
+            // be restarted part-way, so cancelling lost their progress.)
+            tasks[r.id]?.suspend()
+            startedAt[r.id] = nil
+            records[r.id]?.state = .queued
+            DebugLog.write("[Download] \(r.id) suspended, back in queue (limit \(maxConcurrent))")
+        }
+        save()
+    }
+
     private func pump() {
-        guard !Connectivity.shared.offlineMode else { return }
+        guard !Connectivity.shared.offlineMode, !allPaused else { return }
         let running = records.values.filter { $0.state == .preparing || $0.state == .downloading }.count
         guard running < maxConcurrent else { return }
         let next = records.values.filter { $0.state == .queued }.sorted { $0.addedAt < $1.addedAt }
-        for r in next.prefix(maxConcurrent - running) {
+        var held: Set<String> = []
+        var committed = committedBytes
+        var slots = maxConcurrent - running
+        for r in next {
+            // Resuming a paused-by-limit transfer needs no new space check
+            // beyond what it still has to fetch.
+            let need = max(r.bytesExpected - max(r.bytesWritten, 0), 0)
+            if let limit = storageLimitBytes, committed + need > limit {
+                held.insert(r.id)
+                continue
+            }
+            guard slots > 0 else { continue }
+            slots -= 1
+            committed += need
             records[r.id]?.state = .preparing
             Task { await start(r.id) }
+        }
+        if held != heldForSpace {
+            heldForSpace = held
+            if !held.isEmpty { DebugLog.write("[Download] \(held.count) waiting: storage limit \(storageLimitGB) GB reached") }
         }
     }
 
     private func start(_ id: String) async {
         guard let record = records[id], let client = Session.shared.client else {
             records[id]?.state = .queued
+            return
+        }
+        // A transfer suspended by the limit or Pause: just carry on.
+        if let task = tasks[id], task.state == .suspended {
+            task.resume()
+            startedAt[id] = Date()
+            records[id]?.state = .downloading
+            DebugLog.write("[Download] continue \(id)")
+            startWatchdog()
+            save()
+            return
+        }
+        // Picks up where it stopped (older pauses saved resume data).
+        let resume = Self.resumeURL(id)
+        if let data = try? Data(contentsOf: resume) {
+            try? FileManager.default.removeItem(at: resume)
+            let task = session.downloadTask(withResumeData: data)
+            task.taskDescription = id
+            tasks[id] = task
+            startedAt[id] = Date()
+            records[id]?.state = .downloading
+            task.resume()
+            DebugLog.write("[Download] resume \(id)")
+            startWatchdog()
+            save()
             return
         }
         do {
@@ -537,7 +824,7 @@ public final class DownloadManager {
             guard let sid = source?.id, let url = client.subtitleURL(itemId: id, sourceId: sid, index: s.index, format: "vtt"),
                   let data = try? await URLSession.shared.data(from: url).0, !data.isEmpty else { continue }
             let name = "\(id).sub\(s.index).vtt"
-            try? data.write(to: Self.directory.appendingPathComponent(name))
+            try? data.write(to: folderURL(r).appendingPathComponent(name))
             subs.append(LocalSubtitle(streamIndex: s.index, label: s.label, language: s.language,
                                       isForced: s.isForced ?? false, fileName: name))
         }
@@ -545,7 +832,7 @@ public final class DownloadManager {
 
         var art: [String: String] = [:]
         for type in [ImageType.primary, .backdrop, .logo, .thumb] {
-            if let name = await saveImage(r.item.imageURL(type, width: type == .backdrop ? 1920 : 800), name: "\(id).\(type.rawValue).jpg") {
+            if let name = await saveImage(r.item.imageURL(type, width: type == .backdrop ? 1920 : 800), name: "\(id).\(type.rawValue).jpg", in: folderURL(r)) {
                 art[type.rawValue] = name
             }
         }
@@ -559,7 +846,7 @@ public final class DownloadManager {
         Task {
             var art: [String: String] = [:]
             for type in [ImageType.primary, .backdrop, .logo] {
-                if let name = await saveImage(item.imageURL(type, width: type == .backdrop ? 1920 : 800), name: "\(item.id).\(type.rawValue).jpg") {
+                if let name = await saveImage(item.imageURL(type, width: type == .backdrop ? 1920 : 800), name: "\(item.id).\(type.rawValue).jpg", in: Self.appDirectory) {
                     art[type.rawValue] = name
                 }
             }
@@ -567,12 +854,70 @@ public final class DownloadManager {
         }
     }
 
-    private func saveImage(_ url: URL?, name: String) async -> String? {
+    private func saveImage(_ url: URL?, name: String, in dir: URL) async -> String? {
         guard let url, !url.isFileURL, let (data, resp) = try? await URLSession.shared.data(from: url),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        try? data.write(to: Self.directory.appendingPathComponent(name))
+        try? data.write(to: dir.appendingPathComponent(name))
         return name
     }
+
+    #if os(iOS)
+    @ObservationIgnored private var backgroundGrace: UIBackgroundTaskIdentifier = .invalid
+
+    /// The app is leaving the screen. Transfers on the background session
+    /// carry on by themselves. Ones that fell back to the normal session
+    /// (stuck at zero bytes earlier) are moved over to it so they keep going
+    /// too; any that can't be resumed (live conversions) get the extra time
+    /// iOS allows and pick up again when the app comes back.
+    public func appWillLeaveForeground() {
+        let active = usingForeground.filter { tasks[$0] != nil }
+        guard !active.isEmpty else { return }
+        // Only move transfers the server can resume part-way (byte ranges);
+        // live conversions keep running for as long as iOS allows instead of
+        // starting over.
+        let moving = active.filter { id in
+            let r = tasks[id]?.response as? HTTPURLResponse
+            return (r?.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased() == "bytes"
+        }
+        for id in active.subtracting(moving) { DebugLog.write("[Download] \(id) live conversion, continuing while allowed") }
+        if backgroundGrace == .invalid {
+            backgroundGrace = UIApplication.shared.beginBackgroundTask(withName: "Cinera downloads") { [weak self] in
+                MainActor.assumeIsolated { self?.endGrace() }
+            }
+        }
+        for id in moving {
+            guard let task = tasks[id] else { continue }
+            task.cancel { [weak self] data in
+                Task { @MainActor in
+                    guard let self, self.records[id] != nil else { return }
+                    self.tasks[id] = nil
+                    self.usingForeground.remove(id)
+                    if let data {
+                        let t = self.session.downloadTask(withResumeData: data)
+                        t.taskDescription = id
+                        self.tasks[id] = t
+                        self.startedAt[id] = Date()
+                        t.resume()
+                        DebugLog.write("[Download] \(id) moved to background session")
+                    } else {
+                        // No resume data after all: queue it again.
+                        self.records[id]?.state = .queued
+                        DebugLog.write("[Download] \(id) no resume data, requeued")
+                        self.pump()
+                    }
+                    self.save()
+                    if self.usingForeground.filter({ self.tasks[$0] != nil }).isEmpty { self.endGrace() }
+                }
+            }
+        }
+    }
+
+    private func endGrace() {
+        guard backgroundGrace != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundGrace)
+        backgroundGrace = .invalid
+    }
+    #endif
 
     /// Restarts transfers that are stuck at zero bytes on the normal
     /// (foreground) session, and logs why.
@@ -584,6 +929,7 @@ public final class DownloadManager {
                 guard let self else { return }
                 let stuck = self.records.values.filter { r in
                     r.state == .downloading && r.bytesWritten == 0 && !self.usingForeground.contains(r.id)
+                        && self.tasks[r.id]?.state == .running
                         && (self.startedAt[r.id].map { Date().timeIntervalSince($0) > 40 } ?? false)
                 }
                 for r in stuck {
@@ -624,8 +970,8 @@ public final class DownloadManager {
             if let staged { try? FileManager.default.removeItem(at: staged) }
             return
         }
-        if let staged, (200..<300).contains(status), let name = records[id]?.fileName {
-            let dest = Self.directory.appendingPathComponent(name)
+        if let staged, (200..<300).contains(status), let name = records[id]?.fileName, let rec = records[id] {
+            let dest = folderURL(rec).appendingPathComponent(name)
             try? FileManager.default.removeItem(at: dest)
             do {
                 try FileManager.default.moveItem(at: staged, to: dest)
@@ -640,11 +986,13 @@ public final class DownloadManager {
         } else if let staged {
             try? FileManager.default.removeItem(at: staged)
             records[id]?.state = .failed(status == 403 ? "Your Jellyfin account isn't allowed to download (403)." : "Server error \(status)")
-        } else if records[id]?.state != .paused {
+        } else if records[id]?.state != .paused && records[id]?.state != .queued {
             records[id]?.state = .failed(error ?? "Download failed")
         }
         save()
         pump()
+        // Nothing left in flight: sweep any partial files left behind.
+        if tasks.isEmpty { Task.detached { Self.cleanTemporaryFiles(activeTasks: 0) } }
     }
 
     fileprivate func backgroundEventsFinished() {
@@ -728,11 +1076,14 @@ public actor OfflineProgressQueue {
             do {
                 try await client.updatePosition(id, ticks: e.played ? 0 : e.position.ticks, played: e.played, at: e.date)
                 pending[id] = nil
+                DebugLog.write("[Offline] synced \(id) played=\(e.played) position=\(Int(e.position))s")
             } catch {
+                DebugLog.write("[Offline] sync failed for \(id): \(error.localizedDescription)")
                 break
             }
         }
         persist()
+        await MainActor.run { LibraryStore.shared.invalidateHome() }
     }
 
     private func persist() {

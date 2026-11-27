@@ -883,6 +883,7 @@ public final class PlayerController {
             await OfflineProgressQueue.shared.record(itemId: item.id, position: currentTime, played: played)
         }
         LibraryStore.shared.invalidateHome()
+        LibraryStore.shared.noteUserDataChanged()
     }
 
     private func configureAudioSession() {

@@ -146,15 +146,23 @@ struct SeriesDetailView: View {
     @ViewBuilder
     private var seasonPicker: some View {
         if seasons.count > 1 {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(seasons) { s in
-                        Chip(title: s.displayName, selected: s.id == selectedSeason) {
-                            withAnimation(.snappy) { selectedSeason = s.id }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(seasons) { s in
+                            Chip(title: s.displayName, selected: s.id == selectedSeason) {
+                                withAnimation(.snappy) { selectedSeason = s.id }
+                            }
+                            .id(s.id)
                         }
                     }
+                    .padding(.horizontal, 20)
                 }
-                .padding(.horizontal, 20)
+                .fadedEdges(20)
+                .onAppear { if let id = selectedSeason { proxy.scrollTo(id, anchor: .center) } }
+                .onChange(of: selectedSeason) { _, id in
+                    if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                }
             }
         } else if let s = seasons.first {
             Text(s.displayName).sectionTitleStyle().padding(.horizontal, 20)
@@ -224,7 +232,8 @@ struct SeriesDetailView: View {
     }
 
     private func refreshProgress() async {
-        guard let client = Session.shared.client, !offline else { return }
+        if offline { loadOffline(); return }
+        guard let client = Session.shared.client else { return }
         nextUp = (try? await client.nextUp(seriesId: series.id, limit: 1))?.first
         await loadEpisodes()
     }

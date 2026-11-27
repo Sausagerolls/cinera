@@ -60,6 +60,9 @@ public final class LibraryStore {
     /// Bumped when an item's watched/favourite state changes so open views refresh.
     public private(set) var userDataRevision = 0
 
+    /// Playback stopped or progress changed: open pages re-read watch state.
+    public func noteUserDataChanged() { userDataRevision += 1 }
+
     private init() {}
 
     // MARK: Libraries
@@ -96,7 +99,30 @@ public final class LibraryStore {
 
     // MARK: Home
 
-    public func invalidateHome() { homeLoadedAt = nil }
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+
+    /// Coming back to the app: refresh if the rows are a while old (things
+    /// may have been watched on another device).
+    public func refreshIfStale(olderThan seconds: TimeInterval = 120) {
+        guard let t = homeLoadedAt, Date().timeIntervalSince(t) > seconds, !Connectivity.shared.isOffline else { return }
+        Task { await loadHome(force: true) }
+    }
+
+    /// Something changed (playback stopped, watched/favourite toggled):
+    /// refresh the home rows shortly, so Continue Watching and Next Up reflect
+    /// it without a manual refresh. The short wait lets the server record the
+    /// change first, and batches several changes into one reload.
+    public func invalidateHome() {
+        let wasLoaded = homeLoadedAt != nil
+        homeLoadedAt = nil
+        guard wasLoaded, !Connectivity.shared.isOffline else { return }
+        refreshTask?.cancel()
+        refreshTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            await loadHome(force: true)
+        }
+    }
 
     /// Fills the user's custom rows (Pro).
     public func loadCustomRows() async {
@@ -105,7 +131,10 @@ public final class LibraryStore {
         for s in HomeLayout.shared.sections where s.enabled {
             guard let row = s.custom else { continue }
             if let pid = row.playlistId {
-                out[row.id] = (try? await client.playlistItems(pid)) ?? []
+                var items = (try? await client.playlistItems(pid)) ?? []
+                // "Only unwatched": hide finished items (in-progress stay).
+                if row.watch == .unwatched { items = items.filter { !$0.isPlayed } }
+                out[row.id] = items
             } else {
                 out[row.id] = (try? await client.items(row.query).items) ?? []
             }

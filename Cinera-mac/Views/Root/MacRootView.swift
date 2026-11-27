@@ -22,6 +22,14 @@ struct MacRootView: View {
                     }
                 }
                 .toolbar(inline == nil ? .automatic : .hidden, for: .windowToolbar)
+                .onChange(of: inline?.nonce) { _, n in
+                    guard n != nil else { MacWindowButtons.restore(); return }
+                    for delay in [0.05, 0.3, 0.8] {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                            if let w = NSApp.keyWindow ?? NSApp.mainWindow { MacWindowButtons.show(in: w) }
+                        }
+                    }
+                }
             } else {
                 MacConnectView()
             }
@@ -233,28 +241,30 @@ struct MainWindow: View {
             path = NavigationPath()
             if new != .search { searchFocused = false }
         }
-        .onChange(of: searchFocused) { _, focused in
-            if focused && query.isEmpty { selection = .search }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
+
+        // Small pill floating at the bottom of the content (as in Bolera)
+        // instead of a strip across the top. Hidden in Offline Mode.
+        .overlay(alignment: .bottom) {
             if Connectivity.shared.showsOfflineNotice {
-                HStack(spacing: 8) {
-                    Image(systemName: "wifi.slash")
-                    Text(Connectivity.shared.offlineMode ? "Offline Mode — showing downloads" : "Offline — showing downloads")
-                    Spacer()
-                    if Connectivity.shared.offlineMode {
-                        Button("Go Online") { Connectivity.shared.offlineMode = false }.buttonStyle(.link)
-                    } else {
-                        Button("Retry") { Connectivity.shared.recheck() }.buttonStyle(.link)
+                Button { Connectivity.shared.recheck() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "wifi.slash")
+                        Text("Offline · Click to Reconnect").lineLimit(1)
                     }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Color.orange.opacity(0.9), in: Capsule())
+                    .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+                    .contentShape(Capsule())
                 }
-                .font(.callout.weight(.medium))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .background(Color.orange.opacity(0.9))
-                .foregroundStyle(.black)
+                .buttonStyle(.plain)
+                .padding(.bottom, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.easeInOut(duration: 0.25), value: Connectivity.shared.showsOfflineNotice)
         .onChange(of: DeepLink.shared.pendingOpen) { _, item in
             guard let item else { return }
             DeepLink.shared.pendingOpen = nil

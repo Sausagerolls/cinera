@@ -180,7 +180,8 @@ struct MacCastRail: View {
                             .hoverLift()
                         }
                     }
-                    .padding(.horizontal, 40)
+                    .padding(.leading, 16)
+                    .padding(.trailing, 40)
                 }
             }
         }
@@ -257,9 +258,6 @@ struct MacTitleDetail: View {
             }
             .padding(.bottom, 40)
         }
-        .ignoresSafeArea(edges: .top)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .toolbarScrim()
         .navigationTitle(item.isEpisode ? (item.seriesName ?? "") : item.displayName)
         .task(id: item.id) { await load() }
         .onChange(of: LibraryStore.shared.userDataRevision) { _, _ in Task { await load() } }
@@ -299,6 +297,10 @@ struct MacSeriesDetail: View {
     private var offline: Bool { Connectivity.shared.isOffline }
 
     var body: some View {
+        // Page and episode panel side by side: the page narrows to make room.
+        // (Floating the panel over the page let the page's scroll view take
+        // its clicks; the system inspector widened the window instead.)
+        HStack(spacing: 0) {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
@@ -340,16 +342,35 @@ struct MacSeriesDetail: View {
                 }
 
                 if seasons.count > 0 {
-                    HStack {
-                        Picker("Season", selection: $season) {
-                            ForEach(seasons) { Text($0.displayName).tag(String?.some($0.id)) }
+                    // Scrolling row of seasons: a segmented control sized to
+                    // fit every season (South Park has 27) forced the whole
+                    // page wider than the window.
+                    HStack(spacing: 12) {
+                        ScrollViewReader { seasonProxy in
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(seasons) { sn in
+                                        Chip(title: sn.displayName, selected: sn.id == season) {
+                                            withAnimation(.snappy) { season = sn.id }
+                                        }
+                                        .id(sn.id)
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                                .padding(.horizontal, 24)
+                            }
+                            .fadedEdges()
+                            .frame(minWidth: 0, maxWidth: .infinity)
+                            .onAppear {
+                                if let sid = season { seasonProxy.scrollTo(sid, anchor: .center) }
+                            }
+                            .onChange(of: season) { _, sid in
+                                if let sid { withAnimation { seasonProxy.scrollTo(sid, anchor: .center) } }
+                            }
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .fixedSize()
-                        Spacer()
                         if let sid = season, !offline {
                             Button { sync = SyncSheetSeed(seasons: [sid]) } label: { Label("Download Season", systemImage: "arrow.down.circle") }
+                                .fixedSize()
                         }
                     }
                     .padding(.horizontal, 40)
@@ -365,6 +386,10 @@ struct MacSeriesDetail: View {
                     }
                 }
                 .padding(.horizontal, 40)
+                // Rebuild the grid when the panel opens or closes: on macOS a
+                // lazy grid that reflows (3 ↔ 2 columns) keeps its old click
+                // targets, so clicks landed on the wrong episode.
+                .id(selectedEpisode == nil ? "wide" : "narrow")
                 .animation(.easeInOut(duration: 0.2), value: episodes.map(\.id))
 
                 MacCastRail(people: series.people ?? [])
@@ -372,7 +397,6 @@ struct MacSeriesDetail: View {
             }
             .padding(.bottom, 40)
         }
-        .contentMargins(.trailing, selectedEpisode == nil ? 0 : MacEpisodeInspector.width, for: .scrollContent)
         .onChange(of: episodes.map(\.id)) { _, ids in
             // Arriving from an episode elsewhere: bring it into view.
             if let id = selectedEpisode?.id, ids.contains(id) {
@@ -382,24 +406,17 @@ struct MacSeriesDetail: View {
             }
         }
         }
-        .ignoresSafeArea(edges: .top)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .toolbarScrim()
-        // Episode details slide over the right of the show page. (The system
-        // inspector column widened the window past the screen edge instead
-        // of narrowing the page.)
-        .overlay(alignment: .trailing) {
-            if let ep = selectedEpisode {
-                MacEpisodeInspector(episode: ep, episodes: episodes) { next in
-                    withAnimation(.snappy) { selectedEpisode = next }
-                }
-                .frame(width: MacEpisodeInspector.width)
-                .frame(maxHeight: .infinity)
-                .background(.regularMaterial)
-                .overlay(alignment: .leading) { Rectangle().fill(Color.cineraStroke).frame(width: 1) }
-                .shadow(color: .black.opacity(0.35), radius: 20, x: -6)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
+
+        if let ep = selectedEpisode {
+            MacEpisodeInspector(episode: ep, episodes: episodes) { next in
+                withAnimation(.snappy) { selectedEpisode = next }
             }
+            .frame(width: MacEpisodeInspector.width)
+            .frame(maxHeight: .infinity)
+            .background(Color(white: 0.11))
+            .overlay(alignment: .leading) { Rectangle().fill(Color.cineraStroke).frame(width: 1) }
+            .transition(.move(edge: .trailing).combined(with: .opacity))
+        }
         }
         .animation(.snappy(duration: 0.3), value: selectedEpisode?.id)
         .navigationTitle(series.displayName)
@@ -634,7 +651,6 @@ struct MacEpisodeInspector: View {
                 }
             }
             .padding(18)
-            .padding(.top, 44)
         }
         .task(id: episode.id) { await load() }
     }
@@ -908,9 +924,6 @@ struct MacCollectionDetail: View {
             }
             .padding(.bottom, 40)
         }
-        .ignoresSafeArea(edges: .top)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .toolbarScrim()
         .navigationTitle(collection.displayName)
         .task {
             guard let client = Session.shared.client else { return }
