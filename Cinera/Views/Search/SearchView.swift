@@ -52,7 +52,9 @@ struct SearchView: View {
                             NavigationLink(value: e) {
                                 HStack(spacing: 12) {
                                     ArtworkImage(e.episodeStillURL(width: 400), maxPixel: 400)
+                                        .spoilerBlur(e)
                                         .frame(width: 112, height: 63)
+                                        .clipped()
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(e.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)

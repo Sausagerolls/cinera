@@ -311,11 +311,13 @@ struct UpNextCard: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             Button(action: play) {
                 ZStack {
-                    ArtworkImage(episode.episodeStillURL(width: 400), maxPixel: 400)
-                        .frame(width: 112, height: 63)
+                    ArtworkImage(episode.episodeStillURL(width: 300), maxPixel: 300)
+                        .spoilerBlur(episode)
+                        .frame(width: 88, height: 50)
+                        .clipped()
                     Color.black.opacity(0.3)
                     ZStack {
                         Circle().stroke(.white.opacity(0.3), lineWidth: 3)
@@ -325,9 +327,9 @@ struct UpNextCard: View {
                             .animation(.linear(duration: 1), value: countdown)
                         Image(systemName: "play.fill").font(.headline)
                     }
-                    .frame(width: 32, height: 32)
+                    .frame(width: 26, height: 26)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(PressScaleStyle())
             VStack(alignment: .leading, spacing: 2) {
@@ -335,7 +337,7 @@ struct UpNextCard: View {
                 Text(episode.displayName).font(.footnote.weight(.semibold)).lineLimit(1)
                 Text(episode.episodeCode ?? "").font(.caption2).foregroundStyle(.white.opacity(0.7))
             }
-            .frame(width: 120, alignment: .leading)
+            .frame(maxWidth: 120, alignment: .leading)
             Button(action: dismiss) {
                 Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.8))
                     .frame(width: 26, height: 26).contentShape(Rectangle())
@@ -343,9 +345,10 @@ struct UpNextCard: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Hide Up Next")
         }
-        .padding(8)
-        .cineraGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(6)
+        .cineraGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .foregroundStyle(.white)
+        .fixedSize()
     }
 }
 

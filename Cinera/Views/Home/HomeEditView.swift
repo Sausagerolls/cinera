@@ -25,8 +25,8 @@ struct HomeEditView: View {
                                 .foregroundStyle(section.enabled ? Color.cineraAccent : .secondary)
                                 .frame(width: 28)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(title(section))
-                                Text(section.kind.detail).font(.caption).foregroundStyle(.secondary)
+                                Text(section.editorTitle)
+                                Text(section.editorDetail).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Toggle("", isOn: $section.enabled).labelsHidden()

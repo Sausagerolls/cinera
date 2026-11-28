@@ -22,9 +22,55 @@ public enum MediaShare {
 
     private static var kvs: NSUbiquitousKeyValueStore { .default }
 
+    /// iPhone/iPad: the key to send. iCloud's (same Apple Account), else a
+    /// pairing code typed in (family members on other Apple Accounts).
     public static var key: String? {
         let k = kvs.string(forKey: kvsKey)
-        return (k?.isEmpty == false) ? k : nil
+        if let k, !k.isEmpty, UserDefaults.standard.string(forKey: enteredCodeKey) == nil { return k }
+        return UserDefaults.standard.string(forKey: enteredCodeKey) ?? ((k?.isEmpty == false) ? k : nil)
+    }
+
+    // MARK: Pairing code (devices on other Apple Accounts)
+
+    private static let pairingCodeKey = "cinera.share.pairingCode"
+    private static let enteredCodeKey = "cinera.share.enteredCode"
+
+    /// Mac only: the short code family members' devices enter to connect.
+    public static func pairingCode() -> String {
+        if let c = UserDefaults.standard.string(forKey: pairingCodeKey), c.count == 8 { return c }
+        return newPairingCode()
+    }
+
+    /// Mac only: makes a new code; devices paired with the old one must
+    /// enter the new one.
+    @discardableResult
+    public static func newPairingCode() -> String {
+        let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")   // no 0/O, 1/I
+        var bytes = [UInt8](repeating: 0, count: 8)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let c = String(bytes.map { alphabet[Int($0) % alphabet.count] })
+        UserDefaults.standard.set(c, forKey: pairingCodeKey)
+        return c
+    }
+
+    /// "ABCD-EFGH" for display.
+    public static func formatted(_ code: String) -> String {
+        code.count == 8 ? String(code.prefix(4)) + "-" + String(code.suffix(4)) : code
+    }
+
+    /// iPhone/iPad: stores a code typed in (spaces, dashes and case ignored).
+    public static func enterPairingCode(_ input: String) {
+        let c = input.uppercased().filter { $0.isLetter || $0.isNumber }
+        if c.isEmpty { UserDefaults.standard.removeObject(forKey: enteredCodeKey) }
+        else { UserDefaults.standard.set(c, forKey: enteredCodeKey) }
+    }
+
+    public static var hasEnteredCode: Bool { UserDefaults.standard.string(forKey: enteredCodeKey) != nil }
+
+    /// Mac only: whether a request's key is the pairing code.
+    static func matchesPairingCode(_ given: String) -> Bool {
+        guard let c = UserDefaults.standard.string(forKey: pairingCodeKey), c.count == 8 else { return false }
+        return keysMatch(given.uppercased(), c)
     }
 
     /// Mac only: returns the key, creating one if none exists yet. A local

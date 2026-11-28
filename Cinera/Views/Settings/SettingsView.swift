@@ -12,6 +12,16 @@ struct SettingsView: View {
     private var pro: ProStore { ProStore.shared }
 
     var body: some View {
+        if ParentalControls.shared.isLocked {
+            ParentalUnlockView()
+                .background(CineraBackground())
+                .navigationTitle("Settings")
+        } else {
+            settingsList
+        }
+    }
+
+    private var settingsList: some View {
         List {
             if !pro.isPro {
                 Section {
@@ -101,12 +111,14 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
                 NavigationLink { LibrariesSettingsView() } label: {
-                    SettingsRow(icon: "rectangle.stack", tint: .purple, title: "Libraries", pro: !pro.isPro)
+                    SettingsRow(icon: "rectangle.stack", tint: .purple, title: "Libraries")
                 }
                 NavigationLink { AppearanceSettingsView() } label: {
                     SettingsRow(icon: "paintpalette", tint: .pink, title: "Appearance")
                 }
             }
+
+            ParentalControlsSettings()
 
             Section("More") {
                 NavigationLink { StatsView() } label: {
@@ -119,6 +131,13 @@ struct SettingsView: View {
                     SettingsRow(icon: "ladybug", tint: .gray, title: "Export Debug Log")
                 }
                 .buttonStyle(.plain)
+                Link(destination: ProblemReport.url) {
+                    SettingsRow(icon: "exclamationmark.bubble", tint: .red, title: "Report a Problem")
+                }
+                .buttonStyle(.plain)
+                Toggle(isOn: Binding(get: { SpotlightIndex.isEnabled }, set: { SpotlightIndex.isEnabled = $0 })) {
+                    SettingsRow(icon: "magnifyingglass", tint: .gray, title: "Show in Spotlight Search")
+                }
             }
 
             Section {
@@ -130,9 +149,14 @@ struct SettingsView: View {
                 #if DEBUG
                 @Bindable var pro = pro
                 Toggle("Simulate Pro (Debug)", isOn: $pro.simulatePro)
+                Toggle("Simulate Bolera Pro Owner (Debug)", isOn: $pro.simulateBoleraOwner)
                 #endif
                 LabeledContent("Version", value: AppIdentity.displayVersion)
             } header: { Text("About") }
+
+            Section {
+                BoleraPromoRow()
+            } header: { Text("More from Giant Mushroom") }
         }
         .scrollContentBackground(.hidden)
         .navigationTitle("Settings")
@@ -374,6 +398,12 @@ struct LibrariesSettingsView: View {
                 Text(pro ? "Hidden libraries don't appear on Home, in Films or TV Shows, or in search rows."
                          : "Hiding libraries is part of Cinera Pro.")
             }
+            Section {
+                Toggle("Hide Spoilers", isOn: Binding(get: { DisplayPreferences.shared.hideSpoilers },
+                                                      set: { DisplayPreferences.shared.hideSpoilers = $0 }))
+            } header: { Text("Spoilers") } footer: {
+                Text("Blurs the picture and synopsis of episodes you haven't watched yet. They're clear again once watched.")
+            }
         }
         .scrollContentBackground(.hidden)
         .background(CineraBackground())
@@ -432,6 +462,19 @@ struct AppearanceSettingsView: View {
                 AppIconPicker(showPaywall: $showPaywall)
             } header: {
                 HStack { Text("App Icon"); if !ProStore.shared.isPro { ProBadge() } }
+            }
+            Section {
+                Picker("Appearance", selection: Binding(get: { Theme.shared.appearance }, set: { Theme.shared.appearance = $0 })) {
+                    ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: { Text("Films and the player always stay dark.") }
+            Section {
+                Picker("Colour Vision", selection: Binding(get: { Theme.shared.colorVision }, set: { Theme.shared.colorVision = $0 })) {
+                    ForEach(ColorVision.allCases) { Text($0.label).tag($0) }
+                }
+            } header: { Text("Accessibility") } footer: {
+                Text("Uses colours that stay easy to tell apart for progress bars, selections and buttons. Replaces the accent colour while on.")
             }
         }
         .scrollContentBackground(.hidden)

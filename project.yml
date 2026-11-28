@@ -39,6 +39,7 @@ targets:
         keychain-access-groups:
           - $(AppIdentifierPrefix)com.giantmushroom.cinera
           - $(AppIdentifierPrefix)com.giantmushroom.bolera
+          - $(AppIdentifierPrefix)com.giantmushroom.shared
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.giantmushroom.cinera
         com.apple.developer.group-session: true
     info:
@@ -110,6 +111,7 @@ targets:
         keychain-access-groups:
           - $(AppIdentifierPrefix)com.giantmushroom.cinera
           - $(AppIdentifierPrefix)com.giantmushroom.bolera
+          - $(AppIdentifierPrefix)com.giantmushroom.shared
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.giantmushroom.cinera
         com.apple.developer.group-session: true
     info:

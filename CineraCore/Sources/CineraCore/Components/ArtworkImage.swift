@@ -85,7 +85,8 @@ public struct ArtworkImage: View {
                     .aspectRatio(contentMode: contentMode)
                     .transition(.opacity)
             } else {
-                LinearGradient(colors: [Color(white: 0.16), Color(white: 0.10)], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [Color.adaptive(light: (0.86, 0.85, 0.84, 1), dark: (0.16, 0.16, 0.16, 1)),
+                                        Color.adaptive(light: (0.8, 0.79, 0.78, 1), dark: (0.10, 0.10, 0.10, 1))], startPoint: .top, endPoint: .bottom)
                     .overlay {
                         if let placeholderIcon, failed || url == nil {
                             Image(systemName: placeholderIcon)

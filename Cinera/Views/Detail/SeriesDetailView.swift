@@ -65,7 +65,7 @@ struct SeriesDetailView: View {
         .sheet(isPresented: $showPaywall) { PaywallView() }
         .sheet(item: $episodeSheet) { ep in
             EpisodeSheet(episode: ep, episodes: episodes) { episodeSheet = $0 }
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(item: $syncSheet) { cfg in
@@ -276,7 +276,9 @@ struct EpisodeRow: View {
         HStack(alignment: .top, spacing: 14) {
             Button(action: play) {
                 ArtworkImage(episode.episodeStillURL(width: 600), placeholderIcon: "tv", maxPixel: 600)
+                    .spoilerBlur(episode)
                     .frame(width: width, height: width * 9 / 16)
+                    .clipped()
                     .overlay(alignment: .bottom) {
                         if let p = episode.progress { WatchProgressBar(p).padding(6) }
                     }
@@ -306,6 +308,7 @@ struct EpisodeRow: View {
                         .foregroundStyle(.secondary)
                     if let o = episode.overview {
                         Text(o).font(.caption).foregroundStyle(.secondary).lineLimit(hSize == .regular ? 3 : 2)
+                            .spoilerBlur(episode, text: true)
                     }
                 }
                 .multilineTextAlignment(.leading)
@@ -342,7 +345,7 @@ struct EpisodeSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Button { play(item) } label: {
                         Color.clear.aspectRatio(16 / 9, contentMode: .fit)
-                            .overlay { ArtworkImage(item.episodeStillURL(width: 900), placeholderIcon: "tv", maxPixel: 900) }
+                            .overlay { ArtworkImage(item.episodeStillURL(width: 900), placeholderIcon: "tv", maxPixel: 900).spoilerBlur(item) }
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(alignment: .bottom) { if let p = item.progress { WatchProgressBar(p).padding(10) } }
                             .overlay { PlayGlyph().scaleEffect(1.3) }
@@ -381,7 +384,7 @@ struct EpisodeSheet: View {
                     if !item.qualityBadges.isEmpty {
                         HStack(spacing: 6) { ForEach(item.qualityBadges, id: \.self) { QualityBadge($0) } }
                     }
-                    if let o = item.overview { Text(o).font(.subheadline).foregroundStyle(.secondary) }
+                    if let o = item.overview { Text(o).font(.subheadline).foregroundStyle(.secondary).spoilerBlur(item, text: true) }
 
                     let chapters = item.chapters ?? []
                     if chapters.count > 1 {
@@ -417,7 +420,6 @@ struct EpisodeSheet: View {
             }
             .task(id: episode.id) { await load() }
         }
-        .preferredColorScheme(.dark)
     }
 
     /// Closes the sheet first: the player can't present over a closing sheet.

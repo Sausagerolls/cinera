@@ -3,8 +3,17 @@ import CineraCore
 
 struct MacSettingsView: View {
     var body: some View {
+        if ParentalControls.shared.isLocked {
+            ParentalUnlockView().frame(width: 560, height: 360)
+        } else {
+            tabs
+        }
+    }
+
+    private var tabs: some View {
         TabView {
             Tab("General", systemImage: "gearshape") { GeneralPane() }
+            Tab("Appearance", systemImage: "paintpalette") { AppearancePane() }
             Tab("Playback", systemImage: "play.rectangle") { PlaybackPane() }
             Tab("Subtitles", systemImage: "captions.bubble") { SubtitlesPane() }
             Tab("Downloads", systemImage: "arrow.down.circle") { DownloadsPane() }
@@ -65,6 +74,35 @@ private struct GeneralPane: View {
                     .onChange(of: cloudSync) { _, on in if !on { s.forgetCloudServer() } }
                 Toggle("Sync settings and home layout", isOn: $cloudSettings)
             }
+            ParentalControlsSettings()
+            Section("Privacy") {
+                Toggle("Show films and shows in Spotlight", isOn: Binding(get: { SpotlightIndex.isEnabled }, set: { SpotlightIndex.isEnabled = $0 }))
+            }
+            Section {
+                LabeledContent("Version", value: AppIdentity.displayVersion)
+                HStack {
+                    Link("Report a Problem…", destination: ProblemReport.url)
+                    Spacer()
+                    Button("Export Debug Log…") { NSWorkspace.shared.activateFileViewerSelecting([DebugLog.exportURL()]) }
+                }
+            }
+            Section("More from Giant Mushroom") { BoleraPromoRow() }
+        }
+        .formStyle(.grouped)
+        .confirmationDialog("Sign out?", isPresented: $confirm) {
+            Button("Sign Out", role: .destructive) { s.signOut() }
+        } message: { Text("Downloads stay on this Mac.") }
+        .sheet(isPresented: $paywall) { MacPaywall() }
+        .sheet(isPresented: $adding) { MacConnectView(adding: true).frame(width: 900, height: 560) }
+    }
+}
+
+private struct AppearancePane: View {
+    @State private var iconChoice = AppIconChoice.saved
+    @State private var paywall = false
+    var body: some View {
+        let theme = Theme.shared
+        Form {
             Section {
                 Toggle(isOn: Binding(get: { PlayerPreferences.shared.trueBlack && ProStore.shared.isPro },
                                      set: { v in if ProStore.shared.isPro { PlayerPreferences.shared.trueBlack = v } else { paywall = true } })) {
@@ -115,14 +153,23 @@ private struct GeneralPane: View {
             } footer: {
                 Text("Changes the Dock icon while Cinera is open.").foregroundStyle(.secondary)
             }
-            Section { LabeledContent("Version", value: AppIdentity.displayVersion) }
+            Section {
+                Picker("Appearance", selection: Binding(get: { theme.appearance }, set: { theme.appearance = $0 })) {
+                    ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: { Text("The player always stays dark.").foregroundStyle(.secondary) }
+            Section {
+                Picker("Colour vision", selection: Binding(get: { theme.colorVision }, set: { theme.colorVision = $0 })) {
+                    ForEach(ColorVision.allCases) { Text($0.label).tag($0) }
+                }
+            } header: { Text("Accessibility") } footer: {
+                Text("Uses colours that stay easy to tell apart for progress bars, selections and buttons. Replaces the accent colour while on.")
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        .confirmationDialog("Sign out?", isPresented: $confirm) {
-            Button("Sign Out", role: .destructive) { s.signOut() }
-        } message: { Text("Downloads stay on this Mac.") }
         .sheet(isPresented: $paywall) { MacPaywall() }
-        .sheet(isPresented: $adding) { MacConnectView(adding: true).frame(width: 900, height: 560) }
     }
 }
 
@@ -221,6 +268,7 @@ private struct SubtitlesPane: View {
 
 private struct DownloadsPane: View {
     @State private var paywall = false
+    @State private var pairingCode = MediaShare.pairingCode()
     @State private var folderError: String?
 
     private func chooseFolder() {
@@ -264,12 +312,20 @@ private struct DownloadsPane: View {
                         } else { Text("Starting…").foregroundStyle(.secondary) }
                     }
                     LabeledContent("Titles shared", value: "\(DownloadManager.shared.shareSnapshot().titles.count)")
-                    Button("Reset Pairing Key…") { MediaShare.resetKey(); ShareServer.shared.refresh() }
+                    LabeledContent("Pairing code") {
+                        HStack {
+                            Text(MediaShare.formatted(pairingCode)).font(.system(.body, design: .monospaced).weight(.semibold))
+                                .textSelection(.enabled)
+                            Button("New Code") { pairingCode = MediaShare.newPairingCode() }
+                                .help("Devices using the old code will need the new one")
+                        }
+                    }
+                    Button("Reset iCloud Pairing…") { MediaShare.resetKey(); ShareServer.shared.refresh() }
                 }
             } header: {
                 HStack { Text("iPhone & iPad Sharing"); if !ProStore.shared.isPro { ProBadge() } }
             } footer: {
-                Text("Your iPhone and iPad can play anything downloaded here when they're on the same network — no Jellyfin server needed, even in Offline Mode. Pairing happens through iCloud, so only your devices can connect.")
+                Text("Your iPhone and iPad can play anything downloaded here when they're on the same network — no Jellyfin server needed, even in Offline Mode. Devices signed in to your Apple Account pair automatically through iCloud. For family members' devices on their own Apple Accounts, enter the pairing code on their iPhone or iPad under Downloads › Your Mac.")
                     .foregroundStyle(.secondary)
             }
             Section("Smart Sync") {
@@ -366,6 +422,13 @@ private struct LibrariesPane: View {
                 Text(pro ? "Hidden libraries disappear from Home, Films, TV Shows and the sidebar." : "Hiding libraries is part of Cinera Pro.")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("Hide spoilers", isOn: Binding(get: { DisplayPreferences.shared.hideSpoilers },
+                                                      set: { DisplayPreferences.shared.hideSpoilers = $0 }))
+            } header: { Text("Spoilers") } footer: {
+                Text("Blurs the picture and synopsis of episodes you haven't watched yet. They're clear again once watched.")
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .sheet(isPresented: $paywall) { MacPaywall() }
@@ -386,6 +449,7 @@ private struct ProPane: View {
             #if DEBUG
             @Bindable var p = pro
             Toggle("Simulate Pro (Debug)", isOn: $p.simulatePro)
+            Toggle("Simulate Bolera Pro owner (Debug)", isOn: $p.simulateBoleraOwner)
             #endif
         }
         .formStyle(.grouped)

@@ -138,6 +138,9 @@ struct PlayerScreen: View {
 
     private func scheduleHide() {
         hideTask?.cancel()
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "shotKeepControls") { return }   // App Store screenshots
+        #endif
         hideTask = Task {
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled, controller.isPlaying, !controller.isScrubbing else { return }

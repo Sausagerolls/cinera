@@ -24,33 +24,55 @@ struct MacItemDetail: View {
 
 // MARK: - Shared pieces
 
+/// Transparent toolbar over the banner (the banner carries its own shade);
+/// the normal toolbar background returns once the banner scrolls away, so
+/// nothing is shaded over the content below.
+private struct HeroToolbar: ViewModifier {
+    @State private var pastHero = false
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 530 } action: { _, past in
+                if past != pastHero { pastHero = past }
+            }
+            .toolbarBackgroundVisibility(pastHero ? .visible : .hidden, for: .windowToolbar)
+            // Fixed shade under the toolbar while any of the banner is behind it.
+            .toolbarScrim(!pastHero)
+    }
+}
+
+extension View {
+    func heroToolbar() -> some View { modifier(HeroToolbar()) }
+}
+
 /// Wide backdrop header with title block bottom-left.
 struct MacDetailHeader<Info: View, Actions: View>: View {
+    /// How far the banner reaches up behind the window toolbar.
+    static var toolbarOverlap: CGFloat { 60 }
     let item: BaseItem
     @ViewBuilder var info: Info
     @ViewBuilder var actions: Actions
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            // A clear box sized by the layout, with the picture filling it, so
-            // the banner never forces the page wider than the window.
-            Color.clear
-                .frame(minWidth: 0, maxWidth: .infinity)
-                .frame(height: 540)
-                .overlay { ArtworkImage(item.imageURL(.backdrop, width: 2400), maxPixel: 2600) }
-                .clipped()
-            LinearGradient(stops: [.init(color: .clear, location: 0.25), .init(color: Color.cineraBase, location: 1)],
-                           startPoint: .top, endPoint: .bottom)
-            LinearGradient(colors: [Color.cineraBase.opacity(0.9), .clear], startPoint: .leading, endPoint: .center)
+            Color.clear.frame(minWidth: 0, maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 14) {
                 info
                 actions
             }
             .frame(maxWidth: 640, alignment: .leading)
             .padding(.horizontal, 40)
-            .padding(.bottom, 28)
+            .padding(.bottom, 64)
+            .environment(\.colorScheme, .dark)
         }
-        .frame(height: 540)
+        .frame(height: 580)
+        // The picture runs up behind the (transparent) toolbar, as on Home.
+        // Only the background extends; the buttons stay where they're drawn.
+        .background(alignment: .bottom) {
+            // Taller than the header, so it reaches up under the toolbar
+            // (the page's scroll view lets it draw there).
+            HeroBackdrop(item.imageURL(.backdrop, width: 2400), fadeStart: 0.74, topShade: false)
+                .frame(height: 580 + Self.toolbarOverlap)
+        }
     }
 }
 
@@ -258,6 +280,8 @@ struct MacTitleDetail: View {
             }
             .padding(.bottom, 40)
         }
+        .scrollClipDisabled()
+        .heroToolbar()
         .navigationTitle(item.isEpisode ? (item.seriesName ?? "") : item.displayName)
         .task(id: item.id) { await load() }
         .onChange(of: LibraryStore.shared.userDataRevision) { _, _ in Task { await load() } }
@@ -397,6 +421,8 @@ struct MacSeriesDetail: View {
             }
             .padding(.bottom, 40)
         }
+        .scrollClipDisabled()
+        .heroToolbar()
         .onChange(of: episodes.map(\.id)) { _, ids in
             // Arriving from an episode elsewhere: bring it into view.
             if let id = selectedEpisode?.id, ids.contains(id) {
@@ -413,7 +439,7 @@ struct MacSeriesDetail: View {
             }
             .frame(width: MacEpisodeInspector.width)
             .frame(maxHeight: .infinity)
-            .background(Color(white: 0.11))
+            .background(Color.cineraPanel)
             .overlay(alignment: .leading) { Rectangle().fill(Color.cineraStroke).frame(width: 1) }
             .transition(.move(edge: .trailing).combined(with: .opacity))
         }
@@ -490,7 +516,7 @@ struct MacEpisodeCard: View {
             Button { play(episode) } label: {
                 Color.clear
                     .aspectRatio(16 / 9, contentMode: .fit)
-                    .overlay { ArtworkImage(episode.episodeStillURL(width: 800), placeholderIcon: "tv", maxPixel: 800) }
+                    .overlay { ArtworkImage(episode.episodeStillURL(width: 800), placeholderIcon: "tv", maxPixel: 800).spoilerBlur(episode) }
                     .clipped()
                     .overlay(alignment: .bottom) { if let p = episode.progress { WatchProgressBar(p).padding(8) } }
                     .overlay { MacPlayGlyph().opacity(hover ? 1 : 0) }
@@ -525,6 +551,7 @@ struct MacEpisodeCard: View {
                     }
                     Text(episode.overview ?? " ")
                         .font(.callout).foregroundStyle(.secondary)
+                        .spoilerBlur(episode, text: true)
                         .lineLimit(3, reservesSpace: true)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -579,7 +606,7 @@ struct MacEpisodeInspector: View {
 
                 Button { play(item) } label: {
                     Color.clear.aspectRatio(16 / 9, contentMode: .fit)
-                        .overlay { ArtworkImage(item.episodeStillURL(width: 900), placeholderIcon: "tv", maxPixel: 900) }
+                        .overlay { ArtworkImage(item.episodeStillURL(width: 900), placeholderIcon: "tv", maxPixel: 900).spoilerBlur(item) }
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(alignment: .bottom) { if let p = item.progress { WatchProgressBar(p).padding(8) } }
                         .overlay { MacPlayGlyph() }
@@ -613,6 +640,7 @@ struct MacEpisodeInspector: View {
                 if let o = item.overview {
                     Text(o).foregroundStyle(.secondary).lineSpacing(3).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                        .spoilerBlur(item, text: true)
                 }
 
                 let chapters = item.chapters ?? []
@@ -924,6 +952,8 @@ struct MacCollectionDetail: View {
             }
             .padding(.bottom, 40)
         }
+        .scrollClipDisabled()
+        .heroToolbar()
         .navigationTitle(collection.displayName)
         .task {
             guard let client = Session.shared.client else { return }
@@ -1136,7 +1166,7 @@ private struct MacPlaylistRow: View {
             Text("\(index)").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 28, alignment: .trailing)
             Button(action: action) {
                 Color.clear.frame(width: 128, height: 72)
-                    .overlay { ArtworkImage(item.isEpisode ? item.episodeStillURL(width: 400) : item.imageURL(.thumb, width: 400), maxPixel: 400) }
+                    .overlay { ArtworkImage(item.isEpisode ? item.episodeStillURL(width: 400) : item.imageURL(.thumb, width: 400), maxPixel: 400).spoilerBlur(item) }
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .overlay { MacPlayGlyph().scaleEffect(0.7).opacity(hover ? 1 : 0) }
                     .overlay(alignment: .bottom) { if let p = item.progress { WatchProgressBar(p).padding(4) } }

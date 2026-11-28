@@ -10,6 +10,7 @@
 	<array>
 		<string>$(AppIdentifierPrefix)com.giantmushroom.cinera</string>
 		<string>$(AppIdentifierPrefix)com.giantmushroom.bolera</string>
+		<string>$(AppIdentifierPrefix)com.giantmushroom.shared</string>
 	</array>
 </dict>
 </plist>

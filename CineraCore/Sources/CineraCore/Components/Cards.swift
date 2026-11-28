@@ -117,7 +117,9 @@ public struct LandscapeCard: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ArtworkImage(item.imageURL(.thumb, width: Int(width * 2.5)), maxPixel: Int(width * 2.5))
+                .spoilerBlur(item)
                 .frame(width: width, height: width * 9 / 16)
+                .clipped()
                 .overlay {
                     LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
                 }

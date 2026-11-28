@@ -259,7 +259,7 @@ final class ShareHTTPConnection: @unchecked Sendable {
         let keepAlive = headers["connection"]?.lowercased() != "close"
 
         let given = headers[MediaShare.keyHeader.lowercased()] ?? query["key"] ?? ""
-        guard MediaShare.keysMatch(given, key) else {
+        guard MediaShare.keysMatch(given, key) || MediaShare.matchesPairingCode(given) else {
             DebugLog.write("[Share] refused \(method) \(path) from \(peer): bad key")
             return respond(.status(401), keepAlive: false)
         }

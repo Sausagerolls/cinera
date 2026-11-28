@@ -12,6 +12,16 @@ public extension BaseItem {
     @MainActor
     func imageURL(_ type: ImageType, width: Int) -> URL? {
         if let local = DownloadManager.shared.localArtwork(for: id, type: type) { return local }
+        // Saved artwork of the show an episode or season belongs to.
+        let dm = DownloadManager.shared
+        let parent: String? = switch type {
+        case .backdrop: parentBackdropItemId ?? seriesId
+        case .logo: parentLogoItemId ?? seriesId
+        case .thumb: isEpisode ? nil : (parentThumbItemId ?? seriesId)
+        case .primary: (isEpisode || isSeason) && imageTag(.primary) == nil || isEpisode ? seriesId : nil
+        case .banner: nil
+        }
+        if Connectivity.shared.isOffline, let parent, let local = dm.localArtwork(for: parent, type: type) { return local }
         #if os(iOS)
         if Connectivity.shared.isOffline {
             if let r = ShareClient.shared.artworkURL(for: id, type: type) { return r }

@@ -10,7 +10,11 @@ struct CineraMacApp: App {
         WindowGroup("Cinera", id: "main") {
             MacRootView()
                 .tint(Color.cineraAccent)
-                .preferredColorScheme(.dark)
+                // Full screen: macOS draws the toolbar as a solid bar of its
+                // own, ignoring the transparent style and fade used in a
+                // window. Hide it until the pointer reaches the top (as Safari
+                // and TV do) so the artwork runs to the top edge.
+                .windowToolbarFullScreenVisibility(.onHover)
                 .frame(minWidth: 960, minHeight: 620)
         }
         .defaultSize(width: 1360, height: 860)
@@ -35,7 +39,6 @@ struct CineraMacApp: App {
         Settings {
             MacSettingsView()
                 .tint(Color.cineraAccent)
-                .preferredColorScheme(.dark)
         }
     }
 }
@@ -43,6 +46,7 @@ struct CineraMacApp: App {
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
+            Theme.shared.applyAppearance()
             MacAppIcon.apply()
             ShareServer.shared.startAutomatically()
             _ = DownloadManager.shared
@@ -51,6 +55,10 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor private static var watchingVolumes = false
+
+    func applicationDidResignActive(_ notification: Notification) {
+        Task { @MainActor in ParentalControls.shared.lock() }
+    }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         Task { @MainActor in
@@ -161,11 +169,13 @@ extension View {
     func toolbarScrim(_ enabled: Bool = true) -> some View {
         overlay(alignment: .top) {
             if enabled {
+                // Page colour, so the toolbar's own text (dark in light
+                // mode, light in dark mode) reads over pictures and content.
                 LinearGradient(stops: [
-                    .init(color: .black.opacity(0.78), location: 0),
-                    .init(color: .black.opacity(0.55), location: 0.35),
-                    .init(color: .black.opacity(0.2), location: 0.7),
-                    .init(color: .black.opacity(0), location: 1),
+                    .init(color: Color.cineraBase.opacity(0.85), location: 0),
+                    .init(color: Color.cineraBase.opacity(0.6), location: 0.35),
+                    .init(color: Color.cineraBase.opacity(0.22), location: 0.7),
+                    .init(color: Color.cineraBase.opacity(0), location: 1),
                 ], startPoint: .top, endPoint: .bottom)
                 .frame(height: 150)
                 .ignoresSafeArea(edges: .top)

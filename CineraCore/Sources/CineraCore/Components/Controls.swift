@@ -146,3 +146,97 @@ public extension View {
         }
     }
 }
+
+/// Paywall note when the Bolera Pro owner price applies.
+public struct BoleraDiscountNote: View {
+    let fullPrice: String?
+    public init(fullPrice: String?) { self.fullPrice = fullPrice }
+    public var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "gift.fill").foregroundStyle(Color.cineraAccent)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Thanks for owning Bolera Pro").font(.subheadline.weight(.semibold))
+                if let fullPrice {
+                    (Text("Your price for Cinera Pro is discounted. Usually ") + Text(fullPrice).strikethrough() + Text("."))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Your price for Cinera Pro is discounted.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.cineraAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// Giant Mushroom's other apps, linked from Settings.
+public enum OtherApps {
+    /// Bolera's App Store id (the number in its App Store link). Until it's
+    /// set, the link searches the App Store for Bolera.
+    public static let boleraAppStoreID: String? = "6774174898"
+
+    public static var boleraURL: URL {
+        if let id = boleraAppStoreID { return URL(string: "https://apps.apple.com/app/id\(id)")! }
+        #if os(macOS)
+        return URL(string: "macappstore://search.itunes.apple.com/WebObjects/MZSearch.woa/wa/search?q=Bolera%20Jellyfin")!
+        #else
+        return URL(string: "itms-apps://search.itunes.apple.com/WebObjects/MZSearch.woa/wa/search?media=software&term=Bolera%20Jellyfin")!
+        #endif
+    }
+}
+
+/// Settings row promoting Bolera, the music app for Jellyfin.
+public struct BoleraPromoRow: View {
+    @Environment(\.openURL) private var openURL
+    public init() {}
+    public var body: some View {
+        Button { openURL(OtherApps.boleraURL) } label: {
+            HStack(spacing: 14) {
+                Image("BoleraIcon")
+                    .resizable()
+                    .frame(width: 52, height: 52)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 0.5))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Bolera").font(.headline)
+                    Text("Your Jellyfin music, beautifully played. From the makers of Cinera.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.up.right.square").foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Bolera, music app for Jellyfin. Opens the App Store.")
+    }
+}
+
+/// "Report a Problem": a new GitHub issue with app and system details filled in.
+public enum ProblemReport {
+    public static var url: URL {
+        #if os(macOS)
+        let os = "macOS " + ProcessInfo.processInfo.operatingSystemVersionString
+        #else
+        let os = "iOS " + ProcessInfo.processInfo.operatingSystemVersionString
+        #endif
+        let body = """
+        **What happened?**
+
+
+        **What did you expect?**
+
+
+        **Steps to reproduce**
+        1.
+
+        ---
+        Cinera \(AppIdentity.displayVersion) · \(os)
+        """
+        var c = URLComponents(string: "https://github.com/Sausagerolls/cinera/issues/new")!
+        c.queryItems = [URLQueryItem(name: "body", value: body)]
+        return c.url!
+    }
+}

@@ -14,6 +14,7 @@ struct MacPlayerWindow: View {
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
     @State private var window: NSWindow?
+    @State private var isFullScreen = false
     @State private var pip = MacPiP()
     @State private var fill = false
     @Environment(\.dismiss) private var dismiss
@@ -47,6 +48,7 @@ struct MacPlayerWindow: View {
 
             if controlsVisible {
                 MacPlayerControls(controller: controller, pip: pip, fill: $fill,
+                                  isFullScreen: isFullScreen,
                                   toggleFullScreen: { window?.toggleFullScreen(nil) },
                                   close: onClose.map { _ in { close() } })
                     .transition(.opacity)
@@ -95,8 +97,15 @@ struct MacPlayerWindow: View {
         .foregroundStyle(.white)
         .ignoresSafeArea()
         .frame(minWidth: 640, minHeight: 360)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { n in
+            if (n.object as? NSWindow) === window { isFullScreen = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { n in
+            if (n.object as? NSWindow) === window { isFullScreen = false }
+        }
         .background(WindowAccessor { w in
             window = w
+            isFullScreen = w.styleMask.contains(.fullScreen)
             guard onClose == nil else {
                 // In-window player: keep the window's close/minimise/zoom
                 // buttons even though the toolbar is hidden over the video.
@@ -146,6 +155,9 @@ struct MacPlayerWindow: View {
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(3))
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "shotKeepControls") { return }   // App Store screenshots
+            #endif
             guard !Task.isCancelled, controller.isPlaying, !controller.isScrubbing else { return }
             withAnimation(.easeInOut(duration: 0.4)) { controlsVisible = false }
             NSCursor.setHiddenUntilMouseMoves(true)
@@ -159,9 +171,11 @@ struct MacPlayerControls: View {
     let controller: PlayerController
     let pip: MacPiP
     @Binding var fill: Bool
+    var isFullScreen = false
     let toggleFullScreen: () -> Void
     var close: (() -> Void)? = nil
     @State private var showTools = false
+    @State private var showQueue = false
 
     var body: some View {
         VStack {
@@ -220,6 +234,16 @@ struct MacPlayerControls: View {
                     }
                     .help("Adjustments & Playback Info")
                     .popover(isPresented: $showTools, arrowEdge: .top) { MacPlayerTools(controller: controller) }
+                    if !controller.upcoming.isEmpty {
+                        Button { showQueue.toggle() } label: { Image(systemName: "list.bullet.rectangle") }
+                            .help("Up Next")
+                            .popover(isPresented: $showQueue, arrowEdge: .top) {
+                                MacUpNextQueue(items: controller.upcoming) { item in
+                                    showQueue = false
+                                    controller.jump(to: item)
+                                }
+                            }
+                    }
                     tracksMenu
                     qualityMenu
                     if SharePlayManager.shared.isEligible && !controller.usesMPV {
@@ -236,8 +260,10 @@ struct MacPlayerControls: View {
                         Image(systemName: fill ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward")
                     }
                     .help(fill ? "Fit" : "Fill")
-                    Button(action: toggleFullScreen) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                        .help("Full Screen (double-click)")
+                    Button(action: toggleFullScreen) {
+                        Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    }
+                    .help(isFullScreen ? "Exit Full Screen (double-click)" : "Full Screen (double-click)")
                 }
                 .font(.system(size: 17, weight: .semibold))
                 .buttonStyle(PlayerIconButtonStyle())
@@ -467,7 +493,7 @@ struct MacUpNext: View {
         HStack(spacing: 10) {
             Button(action: play) {
                 ZStack {
-                    ArtworkImage(episode.episodeStillURL(width: 400), maxPixel: 400).frame(width: 128, height: 72)
+                    ArtworkImage(episode.episodeStillURL(width: 300), maxPixel: 300).spoilerBlur(episode).frame(width: 96, height: 54).clipped()
                     Color.black.opacity(0.3)
                     Image(systemName: "play.fill").font(.headline)
                 }
@@ -480,7 +506,7 @@ struct MacUpNext: View {
                 Text(episode.displayName).font(.callout.weight(.semibold)).lineLimit(1)
                 Text(episode.episodeCode ?? "").font(.caption2).foregroundStyle(.white.opacity(0.7))
             }
-            .frame(width: 140, alignment: .leading)
+            .frame(maxWidth: 130, alignment: .leading)
             Button(action: hide) {
                 Image(systemName: "xmark").font(.caption.weight(.bold))
                     .frame(width: 24, height: 24).contentShape(Rectangle())
@@ -650,5 +676,44 @@ enum MacWindowButtons {
             [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
                 .compactMap { w.standardWindowButton($0) }.forEach { $0.alphaValue = 1 }
         }
+    }
+}
+
+/// Upcoming episodes (or the rest of a playlist), to jump to any of them.
+struct MacUpNextQueue: View {
+    let items: [BaseItem]
+    let play: (BaseItem) -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Up Next").font(.headline).padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(items) { item in
+                        Button { play(item) } label: {
+                            HStack(spacing: 12) {
+                                ArtworkImage(item.episodeStillURL(width: 300), maxPixel: 300)
+                                    .spoilerBlur(item)
+                                    .frame(width: 96, height: 54)
+                                    .clipped()
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.displayName).font(.callout.weight(.semibold)).lineLimit(1)
+                                    Text([item.episodeCode, Fmt.runtime(item.runtime)].compactMap { $0 }.joined(separator: " · "))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "play.fill").font(.caption).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 6).padding(.bottom, 10)
+            }
+            .frame(maxHeight: 420)
+        }
+        .frame(width: 380)
     }
 }

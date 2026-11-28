@@ -68,8 +68,18 @@ public enum SpotlightIndex {
     static let prefix = "cinera.item."
     static let domain = "cinera.library"
 
+    /// Settings switch: show Cinera titles in Spotlight (on by default).
+    @MainActor public static var isEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "spotlight.enabled") as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "spotlight.enabled")
+            if !newValue { clear() }
+        }
+    }
+
     @MainActor
     public static func index(_ items: [BaseItem]) {
+        guard isEnabled else { return }
         let useful = items.filter { $0.isMovie || $0.isSeries || $0.isEpisode }
         guard !useful.isEmpty else { return }
         let entries: [(BaseItem, URL?)] = useful.map { ($0, $0.imageURL(.primary, width: 180)) }

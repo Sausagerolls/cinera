@@ -291,17 +291,14 @@ private struct HeroPage: View {
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .bottomLeading) {
-                ArtworkImage(item.imageURL(.backdrop, width: 1920), maxPixel: 2000)
+                HeroBackdrop(item.imageURL(.backdrop, width: 1920), fadeStart: 0.8)
                     .frame(width: g.size.width, height: g.size.height)
-                    .clipped()
-                LinearGradient(stops: [
-                    .init(color: .clear, location: 0.35),
-                    .init(color: Color.cineraBase.opacity(0.75), location: 0.72),
-                    .init(color: Color.cineraBase, location: 1),
-                ], startPoint: .top, endPoint: .bottom)
-                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .center)
-                    .frame(height: 140)
-                    .frame(maxHeight: .infinity, alignment: .top)
+                // Phones centre the text: shade the bottom middle too.
+                LinearGradient(stops: [.init(color: .clear, location: 0.4),
+                                       .init(color: Color.cineraHeroShade.opacity(0.45), location: 0.75),
+                                       .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
 
                 VStack(alignment: hSize == .regular ? .leading : .center, spacing: 12) {
                     TitleLogo(item: item, maxWidth: hSize == .regular ? 380 : 260, maxHeight: 110)
@@ -331,7 +328,8 @@ private struct HeroPage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: hSize == .regular ? .leading : .center)
                 .padding(.horizontal, hSize == .regular ? 40 : 20)
-                .padding(.bottom, 34)
+                .padding(.bottom, 64)
+                .environment(\.colorScheme, .dark)
             }
         }
     }

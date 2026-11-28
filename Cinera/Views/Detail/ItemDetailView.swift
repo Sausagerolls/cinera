@@ -46,8 +46,10 @@ struct DetailBackdrop: View {
                 .frame(width: g.size.width, height: height + stretch)
                 .clipped()
                 .overlay {
+                    // Fades into the page (light or dark); a page-coloured
+                    // shade at the top keeps the status bar readable.
                     LinearGradient(stops: [
-                        .init(color: .black.opacity(0.35), location: 0),
+                        .init(color: Color.cineraBase.opacity(0.45), location: 0),
                         .init(color: .clear, location: 0.25),
                         .init(color: Color.cineraBase.opacity(0.6), location: 0.7),
                         .init(color: Color.cineraBase, location: 1),
@@ -452,7 +454,9 @@ struct ExtrasSection: View {
                                 Button { presenter.play(e, from: 0) } label: {
                                     VStack(alignment: .leading, spacing: 6) {
                                         ArtworkImage(e.episodeStillURL(width: 500), placeholderIcon: "sparkles.tv", maxPixel: 500)
+                                            .spoilerBlur(e)
                                             .frame(width: 220, height: 124)
+                                            .clipped()
                                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                             .overlay { PlayGlyph().scaleEffect(0.8) }
                                         Text(e.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -637,7 +641,9 @@ struct PlaylistDetailView: View {
                     Button { presenter.play(queue: items, at: i) } label: {
                         HStack(spacing: 12) {
                             ArtworkImage(item.isEpisode ? item.episodeStillURL(width: 400) : item.imageURL(.thumb, width: 400), maxPixel: 400)
+                                .spoilerBlur(item)
                                 .frame(width: 112, height: 63)
+                                .clipped()
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                                 .overlay(alignment: .bottom) { if let p = item.progress { WatchProgressBar(p).padding(4) } }
                             VStack(alignment: .leading, spacing: 2) {

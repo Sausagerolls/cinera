@@ -397,6 +397,10 @@ public struct MediaSegment: Codable, Hashable, Sendable, Identifiable {
     public var start: TimeInterval { Double(startTicks) / 10_000_000 }
     public var end: TimeInterval { Double(endTicks) / 10_000_000 }
 
+    public init(id: String, type: String, startTicks: Int64, endTicks: Int64) {
+        self.id = id; self.type = type; self.startTicks = startTicks; self.endTicks = endTicks
+    }
+
     public var skipLabel: String {
         switch type {
         case "Intro": return "Skip Intro"

@@ -1,32 +1,50 @@
 {
-  "identifier" : "CINERA-IAP-CONFIG",
-  "nonRenewingSubscriptions" : [],
-  "products" : [
+  "identifier": "CINERA-IAP-CONFIG",
+  "nonRenewingSubscriptions": [],
+  "products": [
     {
-      "displayPrice" : "4.99",
-      "familyShareable" : true,
-      "internalID" : "00000000-0000-0000-0000-00000000C001",
-      "localizations" : [
+      "displayPrice": "4.99",
+      "familyShareable": true,
+      "internalID": "00000000-0000-0000-0000-00000000C001",
+      "localizations": [
         {
-          "description" : "Smart Sync, hidden libraries, accent colours and every future Pro feature. One-time purchase.",
-          "displayName" : "Cinera Pro",
-          "locale" : "en_GB"
+          "description": "Smart Sync, hidden libraries, accent colours and every future Pro feature. One-time purchase.",
+          "displayName": "Cinera Pro",
+          "locale": "en_GB"
         }
       ],
-      "productID" : "com.giantmushroom.cinera.pro",
-      "referenceName" : "Cinera Pro",
-      "type" : "NonConsumable"
+      "productID": "com.giantmushroom.cinera.pro",
+      "referenceName": "Cinera Pro",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "2.99",
+      "familyShareable": true,
+      "internalID": "00000000-0000-0000-0000-00000000C002",
+      "localizations": [
+        {
+          "description": "Cinera Pro at a discount for Bolera Pro owners. One-time purchase.",
+          "displayName": "Cinera Pro (Bolera Owner)",
+          "locale": "en_GB"
+        }
+      ],
+      "productID": "com.giantmushroom.cinera.pro.bolera",
+      "referenceName": "Cinera Pro (Bolera Owner)",
+      "type": "NonConsumable"
     }
   ],
-  "settings" : {
-    "_applicationInternalID" : "0",
-    "_developerTeamID" : "J4UJD4Z33J",
-    "_disableDialogs" : false,
-    "_failTransactionsEnabled" : false,
-    "_locale" : "en_GB",
-    "_storefront" : "GBR",
-    "_storeKitErrors" : []
+  "settings": {
+    "_applicationInternalID": "0",
+    "_developerTeamID": "J4UJD4Z33J",
+    "_disableDialogs": false,
+    "_failTransactionsEnabled": false,
+    "_locale": "en_GB",
+    "_storefront": "GBR",
+    "_storeKitErrors": []
   },
-  "subscriptionGroups" : [],
-  "version" : { "major" : 4, "minor" : 0 }
+  "subscriptionGroups": [],
+  "version": {
+    "major": 4,
+    "minor": 0
+  }
 }

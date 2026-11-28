@@ -25,8 +25,17 @@ struct MacPaywall: View {
             }
             .padding(20)
             .cineraGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            PrimaryButton(title: pro.product.map { "Unlock for \($0.displayPrice)" } ?? "Loading…",
-                          busy: pro.purchaseInFlight, disabled: pro.product == nil) { Task { await pro.purchase() } }
+            #if DEBUG
+            if pro.discountProductMissing {
+                Text("Debug: Bolera Pro owner, but the App Store didn't return com.giantmushroom.cinera.pro.bolera. Create it in App Store Connect with every field filled in (status Ready to Submit), then wait a few minutes.")
+                    .font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center)
+            }
+            #endif
+            if pro.hasBoleraDiscount {
+                BoleraDiscountNote(fullPrice: pro.fullDisplayPrice)
+            }
+            PrimaryButton(title: pro.displayPrice.map { "Unlock for \($0)" } ?? "Loading…",
+                          busy: pro.purchaseInFlight, disabled: pro.displayPrice == nil) { Task { await pro.purchase() } }
             HStack {
                 Button("Restore Purchases") { Task { await pro.restore() } }.buttonStyle(.link)
                 Spacer()

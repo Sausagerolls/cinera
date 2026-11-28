@@ -4,6 +4,7 @@ import CineraCore
 struct MacHomeView: View {
     @Environment(\.play) private var play
     @State private var editing = false
+    @State private var pastHero = false
     private var library: LibraryStore { LibraryStore.shared }
     private var layout: HomeLayout { HomeLayout.shared }
     private var dl: DownloadManager { DownloadManager.shared }
@@ -23,8 +24,14 @@ struct MacHomeView: View {
             .padding(.bottom, 40)
         }
         .ignoresSafeArea(edges: heroFirst ? .top : [])
-        .toolbarBackgroundVisibility(heroFirst ? .hidden : .automatic, for: .windowToolbar)
-        .toolbarScrim(heroFirst)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 500 } action: { _, past in
+            if past != pastHero { pastHero = past }
+        }
+        // Clear over the banner (which carries its own shade); the normal
+        // background once it scrolls away, so rows aren't shaded.
+        .toolbarBackgroundVisibility(heroFirst && !pastHero ? .hidden : .visible, for: .windowToolbar)
+        // Fixed shade under the toolbar while any of the banner is behind it.
+        .toolbarScrim(heroFirst && !pastHero)
         .navigationTitle("Home")
         .toolbar {
             ToolbarItemGroup {
@@ -222,16 +229,10 @@ struct MacHero: View {
     var body: some View {
         let item = items[min(index, items.count - 1)]
         ZStack(alignment: .bottomLeading) {
-            Color.clear
-                .frame(minWidth: 0, maxWidth: .infinity)
-                .frame(height: 500)
-                .overlay { ArtworkImage(item.imageURL(.backdrop, width: 2400), maxPixel: 2600) }
-                .clipped()
+            HeroBackdrop(item.imageURL(.backdrop, width: 2400), fadeStart: 0.68, topShade: false)
+                .frame(height: 560)
                 .id(item.id)
                 .transition(.opacity)
-            LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: Color.cineraBase, location: 1)],
-                           startPoint: .top, endPoint: .bottom)
-            LinearGradient(colors: [Color.cineraBase.opacity(0.85), .clear], startPoint: .leading, endPoint: .center)
             VStack(alignment: .leading, spacing: 14) {
                 TitleLogo(item: item, maxWidth: 420, maxHeight: 130, alignment: .leading)
                 Text(item.isEpisode ? "New Episode · \(item.episodeCode ?? "")" : Fmt.metaLine(item))
@@ -256,7 +257,8 @@ struct MacHero: View {
                 }
             }
             .padding(.horizontal, 40)
-            .padding(.bottom, 36)
+            .padding(.bottom, 96)
+            .environment(\.colorScheme, .dark)
 
             HStack(spacing: 6) {
                 ForEach(items.indices, id: \.self) { i in
@@ -267,9 +269,9 @@ struct MacHero: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.trailing, 40)
-            .padding(.bottom, 40)
+            .padding(.bottom, 100)
         }
-        .frame(height: 500)
+        .frame(height: 560)
         .onHover { hovering = $0 }
         .onReceive(timer) { _ in
             guard !hovering else { return }
@@ -297,8 +299,8 @@ struct MacHomeEditor: View {
                         Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
                         Image(systemName: s.kind.icon).foregroundStyle(s.enabled ? Color.cineraAccent : .secondary).frame(width: 22)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(title(s))
-                            Text(s.kind.detail).font(.caption).foregroundStyle(.secondary)
+                            Text(s.editorTitle)
+                            Text(s.editorDetail).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if let c = s.custom {

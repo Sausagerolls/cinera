@@ -454,6 +454,14 @@ public final class DownloadManager {
                                           fromRule: fromRule, folderId: defaultFolderId ?? DownloadFolder.appId)
         save()
         pump()
+        // A single episode: keep its show and season (details and artwork)
+        // too, so the show page works offline.
+        if item.isEpisode, let client = Session.shared.client {
+            let ids = [item.seriesId, item.seasonId].compactMap { $0 }.filter { containers[$0] == nil }
+            if !ids.isEmpty {
+                Task { for id in ids { if let full = try? await client.item(id) { storeContainer(full, client: client) } } }
+            }
+        }
     }
 
     private func isFailed(_ r: DownloadRecord) -> Bool {
@@ -465,10 +473,9 @@ public final class DownloadManager {
     @discardableResult
     public func sync(_ request: SyncRequest, series: BaseItem? = nil) async throws -> Int {
         guard let client = Session.shared.client else { throw JellyfinError.message("Not connected.") }
-        if let series { storeContainer(series, client: client) }
-        else if containers[request.seriesId] == nil, let s = try? await client.item(request.seriesId) {
-            storeContainer(s, client: client)
-        }
+        // Full details (overview, genres, cast) and artwork for offline.
+        if let s = try? await client.item(request.seriesId) { storeContainer(s, client: client) }
+        else if let series { storeContainer(series, client: client) }
 
         let episodes = try await resolveEpisodes(request, client: client)
         for e in episodes { download(e, quality: request.quality, fromRule: request.keepSynced) }
@@ -844,8 +851,8 @@ public final class DownloadManager {
         containers[item.id] = item
         save()
         Task {
-            var art: [String: String] = [:]
-            for type in [ImageType.primary, .backdrop, .logo] {
+            var art: [String: String] = containerArtwork[item.id] ?? [:]
+            for type in [ImageType.primary, .backdrop, .logo, .thumb, .banner] {
                 if let name = await saveImage(item.imageURL(type, width: type == .backdrop ? 1920 : 800), name: "\(item.id).\(type.rawValue).jpg", in: Self.appDirectory) {
                     art[type.rawValue] = name
                 }

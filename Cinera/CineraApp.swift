@@ -10,16 +10,31 @@ struct CineraApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            Group {
+                #if DEBUG
+                if ProStore.previewMode != nil { PaywallView() } else {
+                    RootView().task {
+                        // App Store screenshots: sign in to a demo server.
+                        if let server = UserDefaults.standard.string(forKey: "shotServer"),
+                           Session.shared.current == nil, let url = URL(string: server) {
+                            try? await Session.shared.signIn(server: url, serverName: nil,
+                                username: UserDefaults.standard.string(forKey: "shotUser") ?? "demo", password: "")
+                        }
+                    }
+                }
+                #else
+                RootView()
+                #endif
+            }
                 .environment(presenter)
                 .tint(Color.cineraAccent)
-                .preferredColorScheme(.dark)
         }
         .onChange(of: ProStore.shared.isPro) { _, pro in
             if pro { ShareClient.shared.start() } else { ShareClient.shared.stop(forget: true) }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
+                ParentalControls.shared.lock()
                 DownloadManager.shared.appWillLeaveForeground()
                 AppDelegate.scheduleSmartSync()
                 ShareClient.shared.stop()

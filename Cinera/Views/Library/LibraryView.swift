@@ -154,13 +154,10 @@ struct LibraryView: View {
                 Label("Ascending", systemImage: "arrow.up").tag(true)
                 Label("Descending", systemImage: "arrow.down").tag(false)
             }
-            Divider()
-            Picker("Show", selection: $browser.filter) {
-                ForEach(WatchFilter.allCases) { Text($0.label).tag($0) }
-            }
         } label: {
-            Image(systemName: browser.filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+            Image(systemName: "arrow.up.arrow.down.circle")
         }
+        .accessibilityLabel("Sort")
     }
 
 

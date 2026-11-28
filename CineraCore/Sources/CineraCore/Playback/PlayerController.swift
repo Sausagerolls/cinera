@@ -346,6 +346,16 @@ public final class PlayerController {
     /// instead of the show's episode order when the current item is in it.
     public var queue: [BaseItem] = []
 
+    /// What plays after this: the rest of the playlist, or the next
+    /// episodes of the show.
+    public private(set) var upcoming: [BaseItem] = []
+
+    /// Jumps to an item from `upcoming`.
+    public func jump(to next: BaseItem) {
+        nextEpisode = next
+        playNext()
+    }
+
     private var queuedNext: BaseItem? {
         guard let i = queue.firstIndex(where: { $0.id == item.id }), i + 1 < queue.count else { return nil }
         return queue[i + 1]
@@ -368,6 +378,13 @@ public final class PlayerController {
         segments = (try? await client.mediaSegments(item.id)) ?? []
         if queuedNext == nil, item.isEpisode, let sid = item.seriesId {
             nextEpisode = try? await client.episode(after: item.id, seriesId: sid)
+        }
+        if let i = queue.firstIndex(where: { $0.id == item.id }) {
+            upcoming = Array(queue.dropFirst(i + 1).prefix(20))
+        } else if item.isEpisode, let sid = item.seriesId {
+            upcoming = (try? await client.episodes(after: item.id, seriesId: sid, limit: 12)) ?? []
+        } else {
+            upcoming = []
         }
     }
 

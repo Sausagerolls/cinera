@@ -246,6 +246,8 @@ struct SeriesDownloadsView: View {
 struct MacShareSection: View {
     @Environment(PlayerPresenter.self) private var presenter
     @State private var showPaywall = false
+    @State private var enteringCode = false
+    @State private var codeInput = ""
 
     var body: some View {
         let share = ShareClient.shared
@@ -262,7 +264,8 @@ struct MacShareSection: View {
                 case .idle, .searching:
                     Label("Looking for Cinera on your Mac…", systemImage: "desktopcomputer").foregroundStyle(.secondary)
                 case .needsKey(let name):
-                    Label("Found \(name). Waiting for iCloud to pair your devices…", systemImage: "icloud").foregroundStyle(.secondary)
+                    Label(MediaShare.hasEnteredCode ? "Found \(name), but the pairing code didn't work. Check it in Cinera's Settings on the Mac."
+                          : "Found \(name). Waiting for iCloud to pair your devices…", systemImage: "icloud").foregroundStyle(.secondary)
                 case .failed(let e):
                     Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                 case .connected:
@@ -295,9 +298,35 @@ struct MacShareSection: View {
                 if share.isConnected { Button("Refresh") { Task { await share.refresh() } }.font(.caption) }
             }
         } footer: {
-            Text("Films and episodes downloaded in Cinera on your Mac play straight from it when you're on the same network, even in Offline Mode. Both devices need Cinera Pro and the same iCloud account.")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Films and episodes downloaded in Cinera on your Mac play straight from it when you're on the same network, even in Offline Mode. Needs Cinera Pro.")
+                Text("Devices on the same Apple Account as the Mac pair automatically. On a family member's device, enter the Mac's pairing code from Cinera Settings › Downloads.")
+                if ProStore.shared.isPro {
+                    Button(MediaShare.hasEnteredCode ? "Change Pairing Code…" : "Enter Pairing Code…") { enteringCode = true }
+                        .font(.footnote.weight(.semibold))
+                }
+            }
         }
         .sheet(isPresented: $showPaywall) { PaywallView() }
+        .alert("Pairing Code", isPresented: $enteringCode) {
+            TextField("ABCD-EFGH", text: $codeInput)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+            Button("Pair") {
+                MediaShare.enterPairingCode(codeInput)
+                codeInput = ""
+                ShareClient.shared.stop(); ShareClient.shared.start()
+            }
+            if MediaShare.hasEnteredCode {
+                Button("Use iCloud Instead", role: .destructive) {
+                    MediaShare.enterPairingCode("")
+                    ShareClient.shared.stop(); ShareClient.shared.start()
+                }
+            }
+            Button("Cancel", role: .cancel) { codeInput = "" }
+        } message: {
+            Text("Find it on the Mac in Cinera › Settings › Downloads.")
+        }
         .onAppear { share.start() }
         .onChange(of: ProStore.shared.isPro) { _, pro in if pro { share.start() } else { share.stop(forget: true) } }
     }

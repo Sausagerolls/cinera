@@ -298,7 +298,9 @@ public struct JellyfinClient: Sendable {
         case .favourites: query["filters"] = "IsFavorite"
         case .inProgress: query["filters"] = "IsResumable"
         }
-        return try await get("/Items", query)
+        var r: ItemsResponse = try await get("/Items", query)
+        r.items = r.items.shotFiltered
+        return r
     }
 
     public func item(_ id: String) async throws -> BaseItem {
@@ -311,7 +313,7 @@ public struct JellyfinClient: Sendable {
             "fields": ItemFields.list, "enableImageTypes": "Primary,Backdrop,Thumb,Logo",
             "imageTypeLimit": "1",
         ])
-        return r.items
+        return r.items.shotFiltered
     }
 
     public func nextUp(seriesId: String? = nil, parentId: String? = nil, limit: Int = 20) async throws -> [BaseItem] {
@@ -320,16 +322,17 @@ public struct JellyfinClient: Sendable {
             "fields": ItemFields.list, "enableResumable": "false", "enableRewatching": "false",
             "enableImageTypes": "Primary,Backdrop,Thumb,Logo", "imageTypeLimit": "1",
         ])
-        return r.items
+        return r.items.shotFiltered
     }
 
     public func latest(parentId: String? = nil, types: [ItemKind], limit: Int = 20) async throws -> [BaseItem] {
-        try await get("/Items/Latest", [
+        let r: [BaseItem] = try await get("/Items/Latest", [
             "userId": try uid, "parentId": parentId, "limit": String(limit),
             "includeItemTypes": types.map(\.rawValue).joined(separator: ","),
             "fields": ItemFields.list, "groupItems": "true",
             "enableImageTypes": "Primary,Backdrop,Thumb,Logo", "imageTypeLimit": "1",
         ])
+        return r.shotFiltered
     }
 
     public func seasons(seriesId: String) async throws -> [BaseItem] {
@@ -352,6 +355,14 @@ public struct JellyfinClient: Sendable {
             "userId": try uid, "startItemId": episodeId, "limit": "2", "fields": ItemFields.episode,
         ])
         return r.items.dropFirst().first
+    }
+
+    /// The episodes after this one, in order (across seasons).
+    public func episodes(after episodeId: String, seriesId: String, limit: Int) async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/Shows/\(seriesId)/Episodes", [
+            "userId": try uid, "startItemId": episodeId, "limit": String(limit + 1), "fields": ItemFields.episode,
+        ])
+        return Array(r.items.dropFirst())
     }
 
     public func similar(_ id: String, limit: Int = 16) async throws -> [BaseItem] {
@@ -395,7 +406,7 @@ public struct JellyfinClient: Sendable {
             "sortOrder": "Ascending", "fields": ItemFields.list,
             "enableImageTypes": "Primary,Backdrop,Thumb,Logo", "imageTypeLimit": "1",
         ])
-        return r.items
+        return r.items.shotFiltered
     }
 
     // MARK: Playlists (watchlist)
@@ -430,7 +441,7 @@ public struct JellyfinClient: Sendable {
             "userId": try uid, "fields": ItemFields.list,
             "enableImageTypes": "Primary,Backdrop,Thumb,Logo", "imageTypeLimit": "1",
         ])
-        return r.items
+        return r.items.shotFiltered
     }
 
     public func addToPlaylist(_ id: String, itemIds: [String]) async throws {
@@ -459,9 +470,46 @@ public struct JellyfinClient: Sendable {
         try? url("/Items/\(itemId)/Images/Chapter/\(index)", ["fillWidth": String(width), "quality": "85", "tag": tag])
     }
 
+    /// Intro, credits and recap timings. Jellyfin's media segments first
+    /// (10.10+, filled by a segment provider such as Intro Skipper); if that
+    /// has nothing, the Intro Skipper plugin's own endpoints (older setups).
     public func mediaSegments(_ itemId: String) async throws -> [MediaSegment] {
-        let r: SegmentsResponse = try await get("/MediaSegments/\(itemId)")
-        return r.items
+        var found: [MediaSegment] = []
+        do {
+            let r: SegmentsResponse = try await get("/MediaSegments/\(itemId)")
+            found = r.items
+        } catch {
+            DebugLog.write("[Segments] /MediaSegments failed: \(error.localizedDescription)")
+        }
+        if found.isEmpty { found = await introSkipperSegments(itemId) }
+        DebugLog.write("[Segments] \(itemId): \(found.map { "\($0.type) \(Int($0.start))-\(Int($0.end))" }.joined(separator: ", "))")
+        return found
+    }
+
+    private struct IntroSkipperTimestamp: Decodable {
+        var valid: Bool?
+        var introStart: Double?
+        var introEnd: Double?
+        enum CodingKeys: String, CodingKey { case valid = "Valid", introStart = "IntroStart", introEnd = "IntroEnd" }
+    }
+
+    private func introSkipperSegments(_ itemId: String) async -> [MediaSegment] {
+        func seg(_ type: String, _ t: IntroSkipperTimestamp?) -> MediaSegment? {
+            guard let t, t.valid != false, let a = t.introStart, let b = t.introEnd, b > a else { return nil }
+            return MediaSegment(id: "\(itemId).\(type)", type: type,
+                                startTicks: Int64(a * 10_000_000), endTicks: Int64(b * 10_000_000))
+        }
+        // Newer plugin: both intro and credits.
+        if let r: [String: IntroSkipperTimestamp] = try? await get("/Episode/\(itemId)/IntroSkipperSegments") {
+            let list = [seg("Intro", r["Introduction"]), seg("Outro", r["Credits"]),
+                        seg("Recap", r["Recap"]), seg("Preview", r["Preview"])].compactMap { $0 }
+            if !list.isEmpty { return list }
+        }
+        // Older plugin: intro only.
+        if let t: IntroSkipperTimestamp = try? await get("/Episode/\(itemId)/IntroTimestamps/v1"), let s = seg("Intro", t) {
+            return [s]
+        }
+        return []
     }
 
     // MARK: User data
@@ -585,5 +633,23 @@ public struct JellyfinClient: Sendable {
         var path = "/Items/\(itemId)/Images/\(type.path)"
         if let index { path += "/\(index)" }
         return try? url(path, ["fillWidth": String(width), "quality": "90", "tag": tag])
+    }
+}
+
+extension Array where Element == BaseItem {
+    /// Debug builds: `-shotExclude id1,id2` leaves titles out of every list
+    /// (App Store screenshots of a demo server). Release: unchanged.
+    var shotFiltered: [BaseItem] {
+        parentalFiltered.debugShotFiltered
+    }
+
+    private var debugShotFiltered: [BaseItem] {
+        #if DEBUG
+        guard let ex = UserDefaults.standard.string(forKey: "shotExclude") else { return self }
+        let ids = Set(ex.split(separator: ",").map(String.init))
+        return filter { !ids.contains($0.id) && !ids.contains($0.seriesId ?? "") }
+        #else
+        return self
+        #endif
     }
 }

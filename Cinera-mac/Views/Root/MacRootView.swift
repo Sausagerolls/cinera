@@ -16,6 +16,7 @@ struct MacRootView: View {
                         MacPlayerWindow(request: req) {
                             withAnimation(.easeInOut(duration: 0.25)) { inline = nil }
                         }
+                        .environment(\.colorScheme, .dark)   // the player stays dark in light mode
                         .id(req.nonce)
                         .transition(.opacity)
                         .zIndex(1)
@@ -49,9 +50,31 @@ struct MacRootView: View {
         .task {
             CloudSettings.shared.start()
             SharePlayManager.shared.start()
+            #if DEBUG
+            await screenshotSignIn()
+            #endif
         }
     }
 }
+
+#if DEBUG
+extension MacRootView {
+    /// App Store screenshots (separate test copy only): `-shotServer <url>`
+    /// signs in to a demo server; `-shotPlay <id>` opens the player.
+    func screenshotSignIn() async {
+        let d = UserDefaults.standard
+        if let server = d.string(forKey: "shotServer"), Session.shared.current == nil, let url = URL(string: server) {
+            try? await Session.shared.signIn(server: url, serverName: nil, username: d.string(forKey: "shotUser") ?? "demo", password: "")
+        }
+        if let id = d.string(forKey: "shotPlay") {
+            try? await Task.sleep(for: .seconds(2))
+            if let item = try? await Session.shared.client?.item(id) {
+                open(PlayRequest(item: item, startAt: d.double(forKey: "shotAt")))
+            }
+        }
+    }
+}
+#endif
 
 extension MacRootView {
     /// Plays in the main window by default; a separate window when the user
@@ -285,6 +308,19 @@ struct MainWindow: View {
             HomeLayout.shared.syncLibraries(library.libraries)
             await DownloadManager.shared.applyRules()
         }
+        #if DEBUG
+        .task {
+            // App Store screenshots: `-shotTab films|shows`, `-shotItem <id>`.
+            let d = UserDefaults.standard
+            try? await Task.sleep(for: .seconds(2.5))
+            switch d.string(forKey: "shotTab") {
+            case "films": selection = .films
+            case "shows": selection = .shows
+            default: break
+            }
+            if let id = d.string(forKey: "shotItem") { await DeepLink.shared.open(id: id) }
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -332,7 +368,7 @@ private struct SidebarFooter: View {
         HStack(spacing: 10) {
             Menu {
                 ForEach(s.accounts) { a in
-                    Button { s.switchTo(a) } label: {
+                    Button { if !ParentalControls.shared.isLocked { s.switchTo(a) } } label: {
                         if a.id == s.current?.id { Label("\(a.userName) — \(a.displayServer)", systemImage: "checkmark") }
                         else { Text("\(a.userName) — \(a.displayServer)") }
                     }

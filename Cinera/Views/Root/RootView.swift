@@ -18,6 +18,7 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.35), value: session.isAuthenticated)
+        .preferredColorScheme(Theme.shared.colorScheme)
         .fullScreenCover(item: $presenter.request) { req in
             PlayerScreen(item: req.item, startAt: req.startAt, queue: req.queue, resume: req.resume)
         }
@@ -41,6 +42,7 @@ enum AppTab: Hashable {
 }
 
 struct MainTabView: View {
+    @Environment(PlayerPresenter.self) private var presenter
     @State private var tab: AppTab = .home
     @State private var homePath = NavigationPath()
     @Environment(\.horizontalSizeClass) private var hSize
@@ -140,8 +142,34 @@ struct MainTabView: View {
             HomeLayout.shared.syncLibraries(library.libraries)
             await DownloadManager.shared.applyRules()
         }
+        #if DEBUG
+        .task { await screenshotScene() }
+        #endif
     }
 }
+
+#if DEBUG
+extension MainTabView {
+    /// App Store screenshots: `-shotTab films|shows|search|settings`,
+    /// `-shotItem <id>`, `-shotPlay <id>`, `-shotDownloads YES`.
+    func screenshotScene() async {
+        let d = UserDefaults.standard
+        try? await Task.sleep(for: .seconds(1.5))
+        switch d.string(forKey: "shotTab") {
+        case "films": tab = .films
+        case "shows": tab = .shows
+        case "search": tab = .search
+        case "settings": tab = .settings
+        default: break
+        }
+        if d.bool(forKey: "shotDownloads") { homePath.append(DownloadsRoute()) }
+        if let id = d.string(forKey: "shotItem") { await DeepLink.shared.open(id: id) }
+        if let id = d.string(forKey: "shotPlay"), let item = try? await Session.shared.client?.item(id) {
+            presenter.play(item, from: d.double(forKey: "shotAt"))
+        }
+    }
+}
+#endif
 
 extension MainTabView {
     /// Where a sidebar choice takes you: a tab, or a page pushed on Home.

@@ -135,9 +135,36 @@ public struct HomeSection: Codable, Hashable, Identifiable, Sendable {
     public var libraryId: String?
     public var enabled: Bool
     public var custom: CustomRow?
+    /// The library's name when last seen, for rows whose library isn't on
+    /// the server in use (rows sync between accounts and devices).
+    public var libraryName: String?
 
     public init(kind: HomeSectionKind, libraryId: String? = nil, enabled: Bool, custom: CustomRow? = nil) {
         self.kind = kind; self.libraryId = libraryId; self.enabled = enabled; self.custom = custom
+    }
+
+    /// Row name for the home editor: the library's real name for "Latest
+    /// in" rows.
+    @MainActor public var editorTitle: String {
+        if let custom { return custom.title }
+        guard kind == .library, let id = libraryId else { return kind.title }
+        let name = LibraryStore.shared.libraries.first { $0.id == id }?.displayName ?? libraryName
+        return "Latest in " + (name ?? "an Unknown Library")
+    }
+
+    /// Second line in the home editor.
+    @MainActor public var editorDetail: String {
+        guard kind == .library, let id = libraryId else { return kind.detail }
+        if LibraryStore.shared.libraries.isEmpty { return kind.detail }
+        if !LibraryStore.shared.libraries.contains(where: { $0.id == id }) {
+            return "Library on another server or account. Not shown here."
+        }
+        let type = LibraryStore.shared.libraries.first { $0.id == id }?.libraryKind
+        switch type {
+        case .movies: return "Newest films in this library"
+        case .tvshows: return "Newest episodes and shows in this library"
+        default: return "Newest items in this library"
+        }
     }
 
     public var id: String {
@@ -199,7 +226,17 @@ public final class HomeLayout {
         let known = Set(sections.compactMap(\.libraryId))
         let new = libs.filter { !known.contains($0.id) }
         if !new.isEmpty {
-            sections += new.map { HomeSection(kind: .library, libraryId: $0.id, enabled: false) }
+            sections += new.map {
+                var s = HomeSection(kind: .library, libraryId: $0.id, enabled: false)
+                s.libraryName = $0.displayName
+                return s
+            }
+        }
+        // Remember names, so rows read properly when on another server.
+        for i in sections.indices {
+            if let id = sections[i].libraryId, let lib = libs.first(where: { $0.id == id }), sections[i].libraryName != lib.displayName {
+                sections[i].libraryName = lib.displayName
+            }
         }
     }
 
