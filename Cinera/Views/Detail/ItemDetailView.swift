@@ -619,25 +619,38 @@ struct PlaylistsView: View {
 struct PlaylistDetailView: View {
     let playlist: BaseItem
     @State private var items: [BaseItem] = []
+    @State private var name: String?
+    @State private var renaming = false
+    @State private var confirmDelete = false
     @Environment(PlayerPresenter.self) private var presenter
+    @Environment(\.dismiss) private var dismiss
+    private var store: PlaylistStore { PlaylistStore.shared }
 
     var body: some View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(playlist.displayName).font(.system(size: 30, weight: .bold, design: .serif))
-                    Text("\(items.count) items · \(Fmt.runtime(items.compactMap(\.runtime).reduce(0, +)) ?? "")")
+                    Text(name ?? playlist.displayName).font(.system(size: 30, weight: .bold, design: .serif))
+                    Text(PlaylistSummary.text(items))
                         .font(.footnote).foregroundStyle(.secondary)
                     HStack(spacing: 12) {
                         PrimaryButton(title: "Play", icon: "play.fill") { presenter.play(queue: items) }
                         PrimaryButton(title: "Shuffle", icon: "shuffle") { presenter.play(queue: items.shuffled()) }
                     }
-                    .disabled(items.isEmpty)
+                    .disabled(!items.contains(where: \.isPlayable))
                 }
                 .listRowBackground(Color.clear)
             }
             Section {
-                ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                ForEach(Array(items.enumerated()), id: \.element.playlistItemId) { i, item in
+                    if item.isAudio {
+                        AudioEntryRow(item: item)
+                            .contextMenu {
+                                Button(role: .destructive) { Task { await store.remove([item], from: playlist) } } label: {
+                                    Label("Remove from Playlist", systemImage: "minus.circle")
+                                }
+                            }
+                    } else {
                     Button { presenter.play(queue: items, at: i) } label: {
                         HStack(spacing: 12) {
                             ArtworkImage(item.isEpisode ? item.episodeStillURL(width: 400) : item.imageURL(.thumb, width: 400), maxPixel: 400)
@@ -658,12 +671,46 @@ struct PlaylistDetailView: View {
                     .contextMenu {
                         NavigationLink(value: item) { Label("Details", systemImage: "info.circle") }
                         ItemMenu(item: item)
+                        Button(role: .destructive) { Task { await store.remove([item], from: playlist) } } label: {
+                            Label("Remove from Playlist", systemImage: "minus.circle")
+                        }
                     }
+                    }
+                }
+                .onDelete { offsets in
+                    let gone = offsets.map { items[$0] }
+                    items.remove(atOffsets: offsets)
+                    Task { await store.remove(gone, from: playlist) }
+                }
+                .onMove { from, to in
+                    guard let i = from.first else { return }
+                    let entry = items[i]
+                    items.move(fromOffsets: from, toOffset: to)
+                    let newIndex = items.firstIndex { $0.playlistItemId == entry.playlistItemId } ?? 0
+                    Task { await store.move(entry, in: playlist, to: newIndex) }
                 }
             }
         }
         .scrollContentBackground(.hidden)
         .navigationBarTitleDisplayMode(.inline)
-        .task { items = (try? await Session.shared.client?.playlistItems(playlist.id)) ?? [] }
+        .toolbar {
+            if !Connectivity.shared.isOffline {
+                ToolbarItem(placement: .topBarTrailing) { EditButton() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                        Button(role: .destructive) { confirmDelete = true } label: { Label("Delete Playlist", systemImage: "trash") }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("Playlist options")
+                }
+            }
+        }
+        .sheet(isPresented: $renaming) { RenamePlaylistSheet(playlist: playlist) { name = $0 } }
+        .confirmationDialog("Delete \(name ?? playlist.displayName)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete Playlist", role: .destructive) {
+                Task { await store.delete(playlist); dismiss() }
+            }
+        } message: { Text("The titles stay in your library.") }
+        .task(id: store.revision) { items = (try? await Session.shared.client?.playlistItems(playlist.id)) ?? items }
     }
 }

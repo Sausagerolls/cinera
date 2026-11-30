@@ -91,6 +91,12 @@ public enum ItemKind: String, Codable, Sendable {
     case person = "Person"
     case playlist = "Playlist"
     case trailer = "Trailer"
+    case tvChannel = "TvChannel"
+    case audio = "Audio"
+    case musicVideo = "MusicVideo"
+    case audioBook = "AudioBook"
+    case program = "Program"
+    case recording = "Recording"
     case unknown
 
     public init(from decoder: Decoder) throws {
@@ -184,6 +190,8 @@ public struct BaseItem: Codable, Identifiable, Sendable {
     public var sortName: String?
     public var serverId: String?
     public var type: ItemKind?
+    /// "Video", "Audio" (for playlists: what they hold).
+    public var mediaType: String?
     public var collectionType: String?
     public var overview: String?
     public var taglines: [String]?
@@ -238,6 +246,18 @@ public struct BaseItem: Codable, Identifiable, Sendable {
     public var localTrailerCount: Int?
     public var specialFeatureCount: Int?
     public var extraType: String?
+
+    // Live TV
+    public var channelNumber: String?
+    public var channelId: String?
+    public var channelName: String?
+    public var channelPrimaryImageTag: String?
+    public var startDate: Date?
+    public var episodeTitle: String?
+    public var timerId: String?
+    public var seriesTimerId: String?
+    public var isLive: Bool?
+    public var isPremiere: Bool?
     public var productionLocations: [String]?
 
     public init(id: String, name: String? = nil, type: ItemKind? = nil) {
@@ -264,7 +284,13 @@ public extension BaseItem {
     var isSeries: Bool { type == .series }
     var isEpisode: Bool { type == .episode }
     var isSeason: Bool { type == .season }
-    var isPlayable: Bool { type == .movie || type == .episode || type == .video || type == .trailer }
+    var isPlayable: Bool {
+        type == .movie || type == .episode || type == .video || type == .trailer || type == .tvChannel
+            || type == .recording || type == .musicVideo
+    }
+    /// A song or audiobook: Cinera plays video, so these are skipped.
+    var isAudio: Bool { type == .audio || type == .audioBook || (mediaType == "Audio" && !isPlayable) }
+    var isChannel: Bool { type == .tvChannel }
 
     /// Provider id ("Tmdb", "Imdb", "Tvdb") regardless of key case.
     func providerId(_ name: String) -> String? {
@@ -368,6 +394,7 @@ public struct MediaStream: Codable, Hashable, Sendable, Identifiable {
     public var videoRange: String?
     public var videoRangeType: String?
     public var colorTransfer: String?
+    public var realFrameRate: Double?
 
     public var id: Int { index }
 
@@ -406,6 +433,9 @@ public struct MediaSource: Codable, Hashable, Sendable, Identifiable {
     public var mediaStreams: [MediaStream]?
     public var defaultAudioStreamIndex: Int?
     public var defaultSubtitleStreamIndex: Int?
+    /// Live TV: the tuner stream opened for this playback (close it after).
+    public var liveStreamId: String?
+    public var isInfiniteStream: Bool?
 
     public var audioStreams: [MediaStream] { (mediaStreams ?? []).filter { $0.type == .audio } }
     public var subtitleStreams: [MediaStream] { (mediaStreams ?? []).filter { $0.type == .subtitle } }
@@ -483,4 +513,153 @@ public struct QuickConnectResult: Codable, Sendable {
 
 public extension TimeInterval {
     var ticks: Int64 { Int64(self * 10_000_000) }
+}
+
+/// A subtitle found by the server's subtitle providers.
+public struct RemoteSubtitle: Decodable, Identifiable, Sendable, Hashable {
+    public var id: String
+    public var name: String?
+    public var providerName: String?
+    public var format: String?
+    public var author: String?
+    public var comment: String?
+    public var downloadCount: Int?
+    public var communityRating: Double?
+    public var isHashMatch: Bool?
+    public var hearingImpaired: Bool?
+    public var aiTranslated: Bool?
+    public var machineTranslated: Bool?
+}
+
+/// What the server is doing to a stream it converts (from /Sessions).
+public struct TranscodingInfo: Decodable, Sendable, Hashable {
+    public var audioCodec: String?
+    public var videoCodec: String?
+    public var container: String?
+    public var isVideoDirect: Bool?
+    public var isAudioDirect: Bool?
+    public var bitrate: Int?
+    public var framerate: Double?
+    public var completionPercentage: Double?
+    public var width: Int?
+    public var height: Int?
+    public var audioChannels: Int?
+    public var hardwareAccelerationType: String?
+    public var transcodeReasons: [String]?
+}
+
+public struct SessionInfo: Decodable, Sendable {
+    public var id: String
+    public var deviceId: String?
+    public var transcodingInfo: TranscodingInfo?
+}
+
+/// A Live TV channel with what's on now.
+public struct LiveChannel: Decodable, Sendable, Identifiable, Hashable {
+    public var item: BaseItem
+    public var currentProgram: BaseItem?
+    public var id: String { item.id }
+
+    enum Keys: String, CodingKey { case currentProgram }
+
+    public init(item: BaseItem, currentProgram: BaseItem?) {
+        self.item = item
+        self.currentProgram = currentProgram
+    }
+
+    public init(from decoder: Decoder) throws {
+        item = try BaseItem(from: decoder)
+        currentProgram = try decoder.container(keyedBy: Keys.self).decodeIfPresent(BaseItem.self, forKey: .currentProgram)
+    }
+
+    public static func == (a: LiveChannel, b: LiveChannel) -> Bool { a.item == b.item && a.currentProgram?.id == b.currentProgram?.id }
+    public func hash(into h: inout Hasher) { h.combine(item.id) }
+}
+
+/// A scheduled recording.
+public struct LiveTimer: Decodable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var name: String?
+    public var programId: String?
+    public var channelId: String?
+    public var channelName: String?
+    public var startDate: Date?
+    public var endDate: Date?
+    public var status: String?
+    public var seriesTimerId: String?
+    public var programInfo: BaseItem?
+}
+
+/// A SyncPlay group on the server.
+public struct SyncPlayGroup: Decodable, Sendable, Identifiable, Hashable {
+    public var groupId: String
+    public var groupName: String?
+    public var state: String?
+    public var participants: [String]?
+    public var id: String { groupId }
+}
+
+/// A "record the series" rule.
+public struct LiveSeriesTimer: Decodable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var name: String?
+    public var channelName: String?
+    public var recordNewOnly: Bool?
+    public var recordAnyChannel: Bool?
+    public var recordAnyTime: Bool?
+}
+
+/// Someone's session on the server (admin dashboard).
+public struct AdminSession: Decodable, Sendable, Identifiable {
+    public struct PlayState: Decodable, Sendable {
+        public var positionTicks: Int64?
+        public var isPaused: Bool?
+        public var playMethod: String?
+    }
+    public var id: String
+    public var userName: String?
+    public var client: String?
+    public var deviceName: String?
+    public var deviceId: String?
+    public var applicationVersion: String?
+    public var remoteEndPoint: String?
+    public var lastActivityDate: Date?
+    public var nowPlayingItem: BaseItem?
+    public var playState: PlayState?
+    public var transcodingInfo: TranscodingInfo?
+    public var supportsRemoteControl: Bool?
+}
+
+public struct ServerTask: Decodable, Sendable, Identifiable {
+    public struct LastResult: Decodable, Sendable {
+        public var status: String?
+        public var endTimeUtc: Date?
+        public var errorMessage: String?
+    }
+    public var id: String
+    public var name: String
+    public var state: String?
+    public var currentProgressPercentage: Double?
+    public var category: String?
+    public var description: String?
+    public var key: String?
+    public var lastExecutionResult: LastResult?
+    public var isRunning: Bool { state == "Running" || state == "Cancelling" }
+}
+
+public struct ServerSystemInfo: Decodable, Sendable {
+    public var serverName: String?
+    public var version: String?
+    public var operatingSystemDisplayName: String?
+    public var hasUpdateAvailable: Bool?
+    public var hasPendingRestart: Bool?
+}
+
+public struct ServerActivity: Decodable, Sendable, Identifiable {
+    public var id: Int
+    public var name: String?
+    public var shortOverview: String?
+    public var date: Date?
+    public var severity: String?
+    public var type: String?
 }

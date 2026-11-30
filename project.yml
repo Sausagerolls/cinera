@@ -12,7 +12,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "2"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
 packages:
@@ -31,11 +31,15 @@ targets:
         buildPhase: resources
       - path: Shared
         excludes: ["*.xcprivacy"]
+      - path: CineraWidgets/DownloadActivityAttributes.swift
+      - path: CineraWidgets/WidgetSnapshot.swift
     dependencies:
       - package: CineraCore
+      - target: CineraWidgets
     entitlements:
       path: Cinera/Cinera.entitlements
       properties:
+        com.apple.security.application-groups: [group.com.giantmushroom.cinera]
         keychain-access-groups:
           - $(AppIdentifierPrefix)com.giantmushroom.cinera
           - $(AppIdentifierPrefix)com.giantmushroom.bolera
@@ -57,10 +61,11 @@ targets:
         UIBackgroundModes: [audio, fetch, processing]
         BGTaskSchedulerPermittedIdentifiers: [com.giantmushroom.cinera.smartsync]
         NSSupportsGroupActivities: true
+        NSSupportsLiveActivities: true
         CFBundleURLTypes:
           - CFBundleURLName: com.giantmushroom.cinera
             CFBundleURLSchemes: [cinera]
-        NSUserActivityTypes: [com.apple.corespotlightitem]
+        NSUserActivityTypes: [com.apple.corespotlightitem, com.giantmushroom.cinera.watching]
         UIRequiresFullScreen: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -89,6 +94,52 @@ targets:
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
     scheme:
       storeKitConfiguration: Cinera/Cinera.storekit
+  CineraWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: CineraWidgets
+    entitlements:
+      path: CineraWidgets/CineraWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.giantmushroom.cinera]
+    info:
+      path: CineraWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Cinera
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.giantmushroom.cinera.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+  CineraWidgetsMac:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: CineraWidgets
+        excludes: ["*.entitlements", "Info.plist"]
+    entitlements:
+      path: CineraWidgetsMac/CineraWidgetsMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: [group.com.giantmushroom.cinera]
+    info:
+      path: CineraWidgetsMac/Info.plist
+      properties:
+        CFBundleDisplayName: Cinera
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.giantmushroom.cinera.widgets
+        SKIP_INSTALL: YES
+        ENABLE_HARDENED_RUNTIME: YES
   Cinera-mac:
     type: application
     platform: macOS
@@ -98,11 +149,14 @@ targets:
         excludes: ["*.xcprivacy"]
       - path: Shared/PrivacyInfo.xcprivacy
         buildPhase: resources
+      - path: CineraWidgets/WidgetSnapshot.swift
     dependencies:
       - package: CineraCore
+      - target: CineraWidgetsMac
     entitlements:
       path: Cinera-mac/Cinera-mac.entitlements
       properties:
+        com.apple.security.application-groups: [group.com.giantmushroom.cinera]
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
         com.apple.security.network.server: true
@@ -128,7 +182,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.giantmushroom.cinera
             CFBundleURLSchemes: [cinera]
-        NSUserActivityTypes: [com.apple.corespotlightitem]
+        NSUserActivityTypes: [com.apple.corespotlightitem, com.giantmushroom.cinera.watching]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true

@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         if UIDevice.current.userInterfaceIdiom == .phone { Self.orientationLock = .portrait }
         _ = MainActor.assumeIsolated { DownloadManager.shared }   // reattach background downloads
+        MainActor.assumeIsolated { DownloadActivityController.shared.start() }
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.smartSyncTask, using: nil) { task in
             Self.scheduleSmartSync()
             let work = Task { @MainActor in
@@ -132,10 +133,14 @@ final class PlayerPresenter {
     }
 
     /// Plays `items` in order starting at `index` (a playlist).
-    func play(queue items: [BaseItem], at index: Int = 0) {
-        guard items.indices.contains(index) else { return }
+    func play(queue all: [BaseItem], at index: Int = 0) {
+        // Songs in a mixed playlist are skipped (Cinera plays video).
+        guard all.indices.contains(index) else { return }
+        let start = all[index]
+        let items = all.filter(\.isPlayable)
+        guard let i = items.firstIndex(where: { $0.id == start.id }) ?? items.indices.first else { return }
         endPictureInPicture()
-        request = Request(item: items[index], startAt: nil, queue: items)
+        request = Request(item: items[i], startAt: nil, queue: items)
     }
 
     /// The player closed because picture in picture started: keep playback

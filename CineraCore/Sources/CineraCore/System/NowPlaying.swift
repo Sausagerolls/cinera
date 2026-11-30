@@ -45,7 +45,9 @@ enum NowPlaying {
             MPNowPlayingInfoPropertyPlaybackRate: c.isPlaying ? Double(c.rate) : 0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+            MPNowPlayingInfoPropertyIsLiveStream: c.isLive,
         ]
+        if c.isLive, let p = c.liveProgram { info[MPMediaItemPropertyArtist] = p.name }
         if item.isEpisode {
             info[MPMediaItemPropertyArtist] = [item.seriesName, item.episodeCode].compactMap { $0 }.joined(separator: " · ")
         } else if let y = item.productionYear {

@@ -53,6 +53,7 @@
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>com.apple.corespotlightitem</string>
+		<string>com.giantmushroom.cinera.watching</string>
 	</array>
 </dict>
 </plist>

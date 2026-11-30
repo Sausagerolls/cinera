@@ -4,6 +4,7 @@ import CineraCore
 struct MacHomeView: View {
     @Environment(\.play) private var play
     @State private var editing = false
+    @State private var syncPlay = false
     @State private var pastHero = false
     private var library: LibraryStore { LibraryStore.shared }
     private var layout: HomeLayout { HomeLayout.shared }
@@ -38,10 +39,15 @@ struct MacHomeView: View {
                 Button { Task { await library.loadHome(force: true) } } label: { Image(systemName: "arrow.clockwise") }
                     .help("Refresh")
                     .keyboardShortcut("r")
+                Button { syncPlay = true } label: {
+                    Image(systemName: SyncPlayManager.shared.isActive ? "person.2.fill" : "person.2")
+                }
+                .help("SyncPlay: watch with others on your server")
                 Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }
                     .help("Customise Home")
             }
         }
+        .sheet(isPresented: $syncPlay) { SyncPlaySheet() }
         .task { await library.loadHome() }
         .onChange(of: library.libraries.count) { _, n in
             if n > 0 && library.homeLoadedAt == nil { Task { await library.loadHome() } }
@@ -362,6 +368,9 @@ struct MacItemMenu: View {
             }
             Button(item.isFavorite ? "Remove from Favourites" : "Add to Favourites") {
                 Task { _ = await LibraryStore.shared.toggleFavourite(item) }
+            }
+            if item.isPlayable || item.isSeries || item.isSeason {
+                AddToPlaylistMenu(items: [item])
             }
         }
         if item.isPlayable {

@@ -35,6 +35,9 @@ struct ItemMenu: View {
                 Label(item.isFavorite ? "Remove from Favourites" : "Add to Favourites",
                       systemImage: item.isFavorite ? "heart.slash" : "heart")
             }
+            if item.isPlayable || item.isSeries || item.isSeason {
+                AddToPlaylistMenu(items: [item])
+            }
         }
         if item.isPlayable {
             let dl = DownloadManager.shared

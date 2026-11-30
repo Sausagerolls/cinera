@@ -210,6 +210,8 @@ public final class Session {
         expiredAccount = nil
         persist()
         LibraryStore.shared.reset()
+        LiveTVStore.shared.reset()
+        ServerAdmin.shared.reset()
         Connectivity.shared.recheck()
     }
 

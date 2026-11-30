@@ -17,6 +17,7 @@ struct MacPlayerWindow: View {
     @State private var isFullScreen = false
     @State private var pip = MacPiP()
     @State private var fill = false
+    @State private var showSubtitleSearch = false
     @Environment(\.dismiss) private var dismiss
 
     init(request: PlayRequest, onClose: (() -> Void)? = nil) {
@@ -46,8 +47,36 @@ struct MacPlayerWindow: View {
                 ProgressView().controlSize(.large).allowsHitTesting(false)
             }
 
+            VStack {
+                QualitySuggestionBanner(controller: controller)
+                Spacer()
+            }
+            .padding(.top, 60)
+            .animation(.snappy, value: controller.qualitySuggestion)
+
+            if SyncPlayManager.shared.isActive && controlsVisible {
+                VStack {
+                    HStack { Spacer(); SyncPlayBadge() }
+                    Spacer()
+                }
+                .padding(.top, 24)
+                .padding(.horizontal, 18)
+                .allowsHitTesting(false)
+            }
+
+            if controller.showStats {
+                VStack {
+                    HStack { PlaybackStatsOverlay(controller: controller); Spacer(minLength: 0) }
+                    Spacer()
+                }
+                .padding(.top, 70)
+                .padding(.horizontal, 18)
+                .transition(.opacity)
+            }
+
             if controlsVisible {
                 MacPlayerControls(controller: controller, pip: pip, fill: $fill,
+                                  showSubtitleSearch: $showSubtitleSearch,
                                   isFullScreen: isFullScreen,
                                   toggleFullScreen: { window?.toggleFullScreen(nil) },
                                   close: onClose.map { _ in { close() } })
@@ -122,13 +151,31 @@ struct MacPlayerWindow: View {
         }
         .focusedSceneValue(\.player, controller)
         .task {
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "shotStats") { controller.showStats = true }
+            #endif
             await controller.start(at: request.startAt)
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "shotStalls") {
+                try? await Task.sleep(for: .seconds(6))
+                controller.debugSimulateStalls()
+                DebugLog.write("[SelfTest] quality suggestion: \(controller.qualitySuggestion?.label ?? "none")")
+            }
+            #endif
             reveal()
+            #if DEBUG
+            let stopAfter = UserDefaults.standard.double(forKey: "shotStopAfter")
+            if stopAfter > 0 {
+                try? await Task.sleep(for: .seconds(stopAfter))
+                close()
+            }
+            #endif
         }
         .onDisappear {
             Task { await controller.stop() }
         }
         .onChange(of: controller.didFinish) { _, done in if done { close() } }
+        .sheet(isPresented: $showSubtitleSearch) { SubtitleSearchView(controller: controller) }
         .onExitCommand { if onClose != nil { close() } }
         .onChange(of: controller.item.id) { _, _ in if onClose == nil { window?.title = Fmt.title(controller.item) } }
         .onChange(of: controller.isPlaying) { _, playing in if !playing { reveal() } }
@@ -171,6 +218,7 @@ struct MacPlayerControls: View {
     let controller: PlayerController
     let pip: MacPiP
     @Binding var fill: Bool
+    @Binding var showSubtitleSearch: Bool
     var isFullScreen = false
     let toggleFullScreen: () -> Void
     var close: (() -> Void)? = nil
@@ -208,10 +256,16 @@ struct MacPlayerControls: View {
             Spacer()
 
             VStack(spacing: 10) {
-                MacScrubber(controller: controller)
+                if controller.isLive {
+                    LiveProgramBar(controller: controller)
+                } else {
+                    MacScrubber(controller: controller)
+                }
                 HStack(spacing: 18) {
+                    if !controller.isLive {
                     Button { controller.skipBackward() } label: { Image(systemName: "gobackward.\(PlaybackSettings.shared.skipBackSeconds)") }
                         .help("Skip Back (←)")
+                    }
                     Button { controller.togglePlay() } label: {
                         Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 24, weight: .bold))
@@ -219,14 +273,18 @@ struct MacPlayerControls: View {
                             .frame(width: 30)
                     }
                     .help("Play/Pause (Space)")
+                    if !controller.isLive {
                     Button { controller.skipForward() } label: { Image(systemName: "goforward.\(PlaybackSettings.shared.skipForwardSeconds)") }
                         .help("Skip Forward (→)")
+                    }
                     if controller.nextEpisode != nil {
                         Button { controller.playNext() } label: { Image(systemName: "forward.end.fill") }.help("Next Episode")
                     }
+                    if !controller.isLive {
                     Text("\(Fmt.clock(controller.currentTime)) / \(Fmt.clock(controller.duration))")
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.white.opacity(0.8))
+                    }
                     Spacer()
                     VolumeControl(controller: controller)
                     Button { showTools.toggle() } label: {
@@ -291,6 +349,7 @@ struct MacPlayerControls: View {
                     Toggle(s.label + (s.isForced ? " (Forced)" : ""),
                            isOn: Binding(get: { s.streamIndex == controller.selectedSubtitleIndex }, set: { _ in controller.selectSubtitle(s.streamIndex) }))
                 }
+                Button("Add Subtitles\u{2026}") { showSubtitleSearch = true }
             }
         } label: {
             Image(systemName: controller.selectedSubtitleIndex == nil ? "captions.bubble" : "captions.bubble.fill")
@@ -331,6 +390,7 @@ struct MacPlayerControls: View {
 struct MacPlayerTools: View {
     let controller: PlayerController
     @State private var paywall = false
+    @State private var syncPlay = false
 
     var body: some View {
         @Bindable var c = controller
@@ -338,6 +398,8 @@ struct MacPlayerTools: View {
         let pro = ProStore.shared.isPro
         Form {
             Section("Playback") {
+                Toggle("Statistics over video", isOn: $c.showStats)
+                Button(SyncPlayManager.shared.isActive ? "SyncPlay Group\u{2026}" : "SyncPlay\u{2026}") { syncPlay = true }
                 info("Method", (controller.playMethod?.label ?? "—") + (controller.usesMPV ? " · mpv" : ""))
                 if let src = controller.mediaSource {
                     info("Container", src.container?.uppercased() ?? "—")
@@ -378,6 +440,7 @@ struct MacPlayerTools: View {
         .formStyle(.grouped)
         .frame(width: 360, height: 560)
         .sheet(isPresented: $paywall) { MacPaywall() }
+        .sheet(isPresented: $syncPlay) { SyncPlaySheet() }
     }
 
     private func info(_ k: String, _ v: String) -> some View {

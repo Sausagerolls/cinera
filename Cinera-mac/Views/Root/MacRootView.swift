@@ -44,8 +44,10 @@ struct MacRootView: View {
         .onContinueUserActivity(CSSearchableItemActionType) { DeepLink.shared.handle(activity: $0) }
         .onChange(of: DeepLink.shared.pendingPlay) { _, item in
             guard let item else { return }
+            let start = DeepLink.shared.pendingPlayStart
             DeepLink.shared.pendingPlay = nil
-            open(PlayRequest(item: item, startAt: nil))
+            DeepLink.shared.pendingPlayStart = nil
+            open(PlayRequest(item: item, startAt: start))
         }
         .task {
             CloudSettings.shared.start()
@@ -63,8 +65,40 @@ extension MacRootView {
     /// signs in to a demo server; `-shotPlay <id>` opens the player.
     func screenshotSignIn() async {
         let d = UserDefaults.standard
-        if let server = d.string(forKey: "shotServer"), Session.shared.current == nil, let url = URL(string: server) {
+        let current = Session.shared.current.flatMap { URL(string: $0.serverURL) }
+        if let server = d.string(forKey: "shotServer"), let url = URL(string: server),
+           current?.host != url.host || current?.port != url.port || current?.path != url.path {
             try? await Session.shared.signIn(server: url, serverName: nil, username: d.string(forKey: "shotUser") ?? "demo", password: "")
+        }
+        if d.bool(forKey: "selfTest") {
+            try? await Task.sleep(for: .seconds(2))
+            await SelfTest.run()
+        }
+        if let name = d.string(forKey: "syncTest") {
+            try? await Task.sleep(for: .seconds(2))
+            do { try await SyncPlayManager.shared.create(name: name) }
+            catch { DebugLog.write("[SelfTest] FAIL syncplay create \(error)") }
+            let after = d.double(forKey: "syncPauseAfter")
+            if after > 0 {
+                try? await Task.sleep(for: .seconds(after))
+                SyncPlayManager.shared.debugPressPause()
+            }
+        }
+        if d.bool(forKey: "audioTest") {
+            try? await Task.sleep(for: .seconds(2))
+            await SelfTest.runAudio()
+        }
+        if d.bool(forKey: "batchTest") {
+            try? await Task.sleep(for: .seconds(2))
+            await SelfTest.runBatch()
+        }
+        if let id = d.string(forKey: "subsTest") {
+            try? await Task.sleep(for: .seconds(2))
+            await SelfTest.runSubtitles(id)
+        }
+        if d.bool(forKey: "liveTest") {
+            try? await Task.sleep(for: .seconds(2))
+            await SelfTest.runLive()
         }
         if let id = d.string(forKey: "shotPlay") {
             try? await Task.sleep(for: .seconds(2))
@@ -192,7 +226,7 @@ private struct OptionalShortcut: ViewModifier {
 }
 
 enum SidebarItem: Hashable {
-    case home, films, shows, collections, playlists, watchlist, downloads, stats, search
+    case home, films, shows, liveTV, collections, playlists, watchlist, history, downloads, stats, server, search
     case library(String)
 }
 
@@ -225,12 +259,19 @@ struct MainWindow: View {
                     SidebarRow("Home", "house", .home, reselecting, shortcut: "1")
                     SidebarRow("Films", "film", .films, reselecting, shortcut: "2")
                     SidebarRow("TV Shows", "tv", .shows, reselecting, shortcut: "3")
+                    if LiveTVStore.shared.isAvailable && !Connectivity.shared.isOffline {
+                        SidebarRow("Live TV", "dot.radiowaves.left.and.right", .liveTV, reselecting)
+                    }
                     SidebarRow("Collections", "square.stack", .collections, reselecting, shortcut: "4")
                     SidebarRow("Playlists", "music.note.list", .playlists, reselecting, shortcut: "5")
                     SidebarRow("Watchlist", "bookmark", .watchlist, reselecting, shortcut: "6")
+                    SidebarRow("History", "clock.arrow.circlepath", .history, reselecting)
                     SidebarRow("Downloads", "arrow.down.circle", .downloads, reselecting, shortcut: "7",
                                badge: DownloadManager.shared.activeDownloads.count)
                     SidebarRow("Stats", "chart.bar.xaxis", .stats, reselecting, shortcut: "8")
+                    if ServerAdmin.shared.isAdmin && !Connectivity.shared.isOffline {
+                        SidebarRow("Server", "server.rack", .server, reselecting)
+                    }
                     if !library.visibleLibraries.isEmpty && !Connectivity.shared.isOffline {
                         Text("Libraries")
                             .font(.caption.weight(.semibold))
@@ -264,6 +305,8 @@ struct MainWindow: View {
             }
             .background(CineraBackground())
         }
+        .newPlaylistSheet()
+        .onChange(of: WidgetPublisher.key, initial: true) { WidgetPublisher.publish() }
         .onChange(of: query) { _, q in
             if !q.isEmpty { selection = .search }
             else if selection == .search { selection = .home }
@@ -324,6 +367,13 @@ struct MainWindow: View {
             switch d.string(forKey: "shotTab") {
             case "films": selection = .films
             case "shows": selection = .shows
+            case "history": selection = .history
+            case "server":
+                await ServerAdmin.shared.checkAdmin()
+                selection = .server
+            case "liveTV":
+                await LiveTVStore.shared.checkAvailability()
+                selection = .liveTV
             default: break
             }
             if let id = d.string(forKey: "shotItem") { await DeepLink.shared.open(id: id) }
@@ -342,16 +392,22 @@ struct MainWindow: View {
         case .shows:
             MacLibraryView(title: "TV Shows", libraries: library.showLibraries, types: [.series])
                 .id("shows" + library.showLibraries.map(\.id).joined())
+        case .liveTV:
+            MacLiveTV()
         case .collections:
             MacLibraryView(title: "Collections", libraries: [], types: [.boxSet])
         case .watchlist:
             MacWatchlistView()
+        case .history:
+            MacHistory()
         case .playlists:
             MacPlaylistsView()
         case .downloads:
             MacDownloadsView()
         case .stats:
             MacStatsView()
+        case .server:
+            ServerDashboardView().frame(maxWidth: 820)
         case .search:
             MacSearchView(query: query) { query = $0 }
         case .library(let id):
@@ -401,5 +457,22 @@ private struct SidebarFooter: View {
                 .help("Settings")
         }
         .padding(12)
+    }
+}
+
+/// Live TV, playing in a player window.
+struct MacLiveTV: View {
+    @Environment(\.play) private var play
+    var body: some View {
+        LiveTVView { play($0) }
+    }
+}
+
+/// Watch history, playing in a player window.
+struct MacHistory: View {
+    @Environment(\.play) private var play
+    var body: some View {
+        WatchHistoryView { item, start in play(item, from: start) }
+            .frame(maxWidth: 900)
     }
 }

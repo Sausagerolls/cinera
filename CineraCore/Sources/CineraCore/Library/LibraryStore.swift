@@ -152,7 +152,7 @@ public final class LibraryStore {
         for s in HomeLayout.shared.sections where s.enabled {
             guard let row = s.custom else { continue }
             if let pid = row.playlistId {
-                var items = (try? await client.playlistItems(pid)) ?? []
+                var items = ((try? await client.playlistItems(pid)) ?? []).filter { !$0.isAudio }
                 // "Only unwatched": hide finished items (in-progress stay).
                 if row.watch == .unwatched { items = items.filter { !$0.isPlayed } }
                 out[row.id] = items
@@ -173,6 +173,7 @@ public final class LibraryStore {
         homeTask = task
         await task.value
         homeTask = nil
+        Task { await LiveTVStore.shared.checkAvailability(); await ServerAdmin.shared.checkAdmin() }
     }
 
     private func performLoadHome(force: Bool) async {

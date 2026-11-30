@@ -15,6 +15,8 @@ struct PlayerScreen: View {
     @State private var showInfo = false
     @State private var showTools = false
     @State private var showQueue = false
+    @State private var showSubtitleSearch = false
+    @State private var showSyncPlay = false
     @State private var leavingForPiP = false
     @State private var closing = false
     private let resuming: Bool
@@ -66,9 +68,37 @@ struct PlayerScreen: View {
             }
 
             if controlsVisible {
-                PlayerControls(controller: controller, pip: pip, showInfo: $showInfo, showTools: $showTools, showQueue: $showQueue,
+                PlayerControls(controller: controller, pip: pip, showInfo: $showInfo, showTools: $showTools, showQueue: $showQueue, showSubtitleSearch: $showSubtitleSearch, showSyncPlay: $showSyncPlay,
                                close: close, interacted: scheduleHide)
                     .transition(.opacity)
+            }
+
+            VStack {
+                QualitySuggestionBanner(controller: controller)
+                Spacer()
+            }
+            .padding(.top, 64)
+            .padding(.horizontal, 16)
+            .animation(.snappy, value: controller.qualitySuggestion)
+
+            if SyncPlayManager.shared.isActive {
+                VStack {
+                    HStack { Spacer(); SyncPlayBadge() }
+                    Spacer()
+                }
+                .padding(.top, 72)
+                .padding(.horizontal, 16)
+                .allowsHitTesting(false)
+            }
+
+            if controller.showStats {
+                VStack {
+                    HStack { PlaybackStatsOverlay(controller: controller); Spacer(minLength: 0) }
+                    Spacer()
+                }
+                .padding(.top, 72)
+                .padding(.horizontal, 16)
+                .transition(.opacity)
             }
 
             VStack {
@@ -101,9 +131,10 @@ struct PlayerScreen: View {
         .statusBarHidden(!controlsVisible)
         .persistentSystemOverlays(.hidden)
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showInfo) { PlaybackInfoSheet(controller: controller).presentationDetents([.medium]) }
         .sheet(isPresented: $showTools) { PlayerToolsSheet(controller: controller).presentationDetents([.medium, .large]) }
         .sheet(isPresented: $showQueue) { UpNextQueueSheet(controller: controller).presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $showSyncPlay) { SyncPlaySheet().presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $showSubtitleSearch) { SubtitleSearchView(controller: controller).presentationDetents([.medium, .large]) }
         .onAppear {
             AppDelegate.setOrientation(.landscape)
             UIApplication.shared.isIdleTimerDisabled = true

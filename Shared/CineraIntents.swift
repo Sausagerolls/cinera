@@ -106,12 +106,97 @@ struct WatchNextEpisodeIntent: AppIntent {
     }
 }
 
+struct DownloadNextEpisodesIntent: AppIntent {
+    static let title: LocalizedStringResource = "Download Next Episodes"
+    static let description = IntentDescription("Downloads the next unwatched episodes of a show for watching offline.")
+
+    @Parameter(title: "Show") var show: TitleEntity
+    @Parameter(title: "Number of Episodes", default: 3, inclusiveRange: (1, 30)) var count: Int
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Download the next \(\.$count) episodes of \(\.$show)")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard Session.shared.client != nil, !Connectivity.shared.isOffline else { throw IntentError.notSignedIn }
+        let dl = DownloadManager.shared
+        let request = SyncRequest(seriesId: show.id, scope: .series, unwatchedOnly: true, limit: count, quality: dl.defaultQuality)
+        let queued = try await dl.sync(request)
+        if queued == 0 { return .result(dialog: "You've watched every episode of \(show.name).") }
+        return .result(dialog: "Downloading \(queued) episode\(queued == 1 ? "" : "s") of \(show.name).")
+    }
+}
+
+struct MarkWatchedIntent: AppIntent {
+    static let title: LocalizedStringResource = "Mark as Watched"
+    static let description = IntentDescription("Marks a film, show or episode as watched or unwatched.")
+
+    @Parameter(title: "Title") var title: TitleEntity
+    @Parameter(title: "Watched", default: true) var watched: Bool
+
+    static var parameterSummary: some ParameterSummary {
+        When(\.$watched, .equalTo, true) {
+            Summary("Mark \(\.$title) as watched") { \.$watched }
+        } otherwise: {
+            Summary("Mark \(\.$title) as unwatched") { \.$watched }
+        }
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let client = Session.shared.client else { throw IntentError.notSignedIn }
+        let item = try await client.item(title.id)
+        guard await LibraryStore.shared.setPlayed(item, watched) else { throw IntentError.failed }
+        return .result(dialog: "Marked \(title.name) as \(watched ? "watched" : "unwatched").")
+    }
+}
+
+struct PauseDownloadsIntent: AppIntent {
+    static let title: LocalizedStringResource = "Pause Downloads"
+    static let description = IntentDescription("Pauses or resumes all of Cinera's downloads.")
+
+    @Parameter(title: "Paused", default: true) var paused: Bool
+
+    static var parameterSummary: some ParameterSummary {
+        When(\.$paused, .equalTo, true) {
+            Summary("Pause all downloads") { \.$paused }
+        } otherwise: {
+            Summary("Resume all downloads") { \.$paused }
+        }
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let dl = DownloadManager.shared
+        if paused { dl.pauseAll() } else { dl.resumeAll() }
+        return .result(dialog: paused ? "Downloads paused." : "Downloads resumed.")
+    }
+}
+
+struct SyncDownloadsIntent: AppIntent {
+    static let title: LocalizedStringResource = "Sync Downloads"
+    static let description = IntentDescription("Runs Smart Sync now: downloads new episodes for the shows you keep in sync and removes watched ones.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard ProStore.shared.isPro else { throw IntentError.needsPro }
+        guard Session.shared.client != nil, !Connectivity.shared.isOffline else { throw IntentError.notSignedIn }
+        let before = DownloadManager.shared.activeDownloads.count
+        await DownloadManager.shared.applyRules()
+        let added = max(0, DownloadManager.shared.activeDownloads.count - before)
+        return .result(dialog: added == 0 ? "Everything's up to date." : "Downloading \(added) new episode\(added == 1 ? "" : "s").")
+    }
+}
+
 enum IntentError: Error, CustomLocalizedStringResourceConvertible {
-    case notSignedIn, nothing
+    case notSignedIn, nothing, failed, needsPro
     var localizedStringResource: LocalizedStringResource {
         switch self {
-        case .notSignedIn: return "Sign in to your Jellyfin server in Cinera first."
+        case .notSignedIn: return "Cinera needs to be connected to your Jellyfin server."
         case .nothing: return "There's nothing to continue."
+        case .failed: return "Your Jellyfin server didn't accept the change."
+        case .needsPro: return "Smart Sync is part of Cinera Pro."
         }
     }
 }
@@ -127,5 +212,22 @@ struct CineraShortcuts: AppShortcutsProvider {
         AppShortcut(intent: OpenTitleIntent(),
                     phrases: ["Show \(\.$title) in \(.applicationName)"],
                     shortTitle: "Open Title", systemImageName: "film")
+        AppShortcut(intent: WatchNextEpisodeIntent(),
+                    phrases: ["Play the next episode of \(\.$show) in \(.applicationName)",
+                              "Watch the next episode of \(\.$show) in \(.applicationName)"],
+                    shortTitle: "Next Episode", systemImageName: "forward.end")
+        AppShortcut(intent: DownloadNextEpisodesIntent(),
+                    phrases: ["Download \(\.$show) in \(.applicationName)",
+                              "Download the next episodes of \(\.$show) in \(.applicationName)"],
+                    shortTitle: "Download Episodes", systemImageName: "arrow.down.circle")
+        AppShortcut(intent: MarkWatchedIntent(),
+                    phrases: ["Mark \(\.$title) as watched in \(.applicationName)"],
+                    shortTitle: "Mark as Watched", systemImageName: "checkmark.circle")
+        AppShortcut(intent: SyncDownloadsIntent(),
+                    phrases: ["Sync my downloads in \(.applicationName)", "Sync \(.applicationName)"],
+                    shortTitle: "Sync Downloads", systemImageName: "arrow.triangle.2.circlepath")
+        AppShortcut(intent: PauseDownloadsIntent(),
+                    phrases: ["Pause downloads in \(.applicationName)"],
+                    shortTitle: "Pause Downloads", systemImageName: "pause.circle")
     }
 }

@@ -591,6 +591,44 @@ public final class DownloadManager {
         if !missing.isEmpty { save() }
     }
 
+    /// Saves a subtitle into a finished download so it plays offline
+    /// (one found online, or a file the user added).
+    public func addSubtitle(_ id: String, data: Data, streamIndex: Int, label: String,
+                            language: String?, isForced: Bool, fileExtension: String = "vtt") {
+        guard let r = records[id], r.isComplete, !data.isEmpty else { return }
+        let name = "\(id).sub\(streamIndex).\(fileExtension)"
+        do { try data.write(to: folderURL(r).appendingPathComponent(name)) }
+        catch { DebugLog.write("[Download] subtitle save failed \(id): \(error.localizedDescription)"); return }
+        records[id]?.subtitles.removeAll { $0.streamIndex == streamIndex }
+        records[id]?.subtitles.append(LocalSubtitle(streamIndex: streamIndex, label: label, language: language,
+                                                    isForced: isForced, fileName: name))
+        save()
+        DebugLog.write("[Download] subtitle added \(id) #\(streamIndex) \(label)")
+    }
+
+    /// Fetches text subtitles added on the server after a title was
+    /// downloaded (from another device, the web app or a subtitle plugin).
+    /// At most once a day.
+    public func backfillSubtitles() async {
+        let key = "dl.subsCheckedAt"
+        guard let client = Session.shared.client, !Connectivity.shared.isOffline,
+              Date().timeIntervalSince(UserDefaults.standard.object(forKey: key) as? Date ?? .distantPast) > 20 * 3600 else { return }
+        UserDefaults.standard.set(Date(), forKey: key)
+        var added = 0
+        for r in records.values where r.isComplete && belongs(r) {
+            guard let full = try? await client.item(r.id),
+                  let source = full.mediaSources?.first(where: { $0.id == r.item.mediaSources?.first?.id }) ?? full.mediaSources?.first else { continue }
+            let have = Set(r.subtitles.map(\.streamIndex))
+            for s in source.subtitleStreams where (s.isTextSubtitleStream ?? false) && !have.contains(s.index) {
+                guard let url = client.subtitleURL(itemId: r.id, sourceId: source.id, index: s.index, format: "vtt"),
+                      let data = try? await URLSession.shared.data(from: url).0, !data.isEmpty else { continue }
+                addSubtitle(r.id, data: data, streamIndex: s.index, label: s.label, language: s.language, isForced: s.isForced ?? false)
+                added += 1
+            }
+        }
+        if added > 0 { DebugLog.write("[Download] subtitles backfilled=\(added)") }
+    }
+
     public func noteSegments(_ id: String, _ segs: [MediaSegment]) {
         guard records[id] != nil, records[id]?.segments != segs else { return }
         records[id]?.segments = segs
@@ -598,7 +636,7 @@ public final class DownloadManager {
     }
 
     public func applyRules() async {
-        Task { await backfillSegments(); await repairEpisodeStills() }
+        Task { await backfillSegments(); await repairEpisodeStills(); await backfillSubtitles() }
         guard ProStore.shared.isPro, let client = Session.shared.client, !Connectivity.shared.isOffline else { return }
         if syncOnlyWhenCharging && (!PowerState.isCharging || Connectivity.shared.isExpensive) { return }
         for rule in rules.values {

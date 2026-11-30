@@ -55,9 +55,12 @@
 	<string>Cinera connects to your Jellyfin server and to Cinera on your Mac over your local network.</string>
 	<key>NSSupportsGroupActivities</key>
 	<true/>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>com.apple.corespotlightitem</string>
+		<string>com.giantmushroom.cinera.watching</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

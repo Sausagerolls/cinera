@@ -6,6 +6,7 @@ struct HomeView: View {
     @Environment(\.zoomNamespace) private var zoom
     @Environment(\.horizontalSizeClass) private var hSize
     @State private var editing = false
+    @State private var syncPlay = false
 
     private var library: LibraryStore { LibraryStore.shared }
     private var layout: HomeLayout { HomeLayout.shared }
@@ -39,10 +40,21 @@ struct HomeView: View {
         .navigationTitle(hasHero ? "" : "Home")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink(value: HistoryRoute()) { Image(systemName: "clock.arrow.circlepath") }
+                    .accessibilityLabel("History")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { syncPlay = true } label: {
+                    Image(systemName: SyncPlayManager.shared.isActive ? "person.2.fill" : "person.2")
+                }
+                .accessibilityLabel("SyncPlay")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }
                     .accessibilityLabel("Customise Home")
             }
         }
+        .sheet(isPresented: $syncPlay) { SyncPlaySheet() }
         .toolbarBackground(.hidden, for: .navigationBar)
         .refreshable { await library.loadHome(force: true) }
         .task { await library.loadHome() }

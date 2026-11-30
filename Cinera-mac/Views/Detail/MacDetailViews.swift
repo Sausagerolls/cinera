@@ -1128,32 +1128,73 @@ struct MacPlaylistsView: View {
 struct MacPlaylistDetail: View {
     let playlist: BaseItem
     @State private var items: [BaseItem] = []
+    @State private var name: String?
+    @State private var renaming = false
+    @State private var confirmDelete = false
     @Environment(\.play) private var play
+    @Environment(\.dismiss) private var dismiss
+    private var store: PlaylistStore { PlaylistStore.shared }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(playlist.displayName).font(.system(size: 36, weight: .bold, design: .serif))
-                    Text("\(items.count) items · \(Fmt.runtime(items.compactMap(\.runtime).reduce(0, +)) ?? "")").foregroundStyle(.secondary)
+                    Text(name ?? playlist.displayName).font(.system(size: 36, weight: .bold, design: .serif))
+                    Text(PlaylistSummary.text(items)).foregroundStyle(.secondary)
                     HStack(spacing: 12) {
                         MacPlayButton(title: "Play") { play.queue(items) }
                         Button { play.queue(items.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle") }
                             .controlSize(.large)
                     }
-                    .disabled(items.isEmpty)
+                    .disabled(!items.contains(where: \.isPlayable))
                 }
                 VStack(spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                        MacPlaylistRow(index: i + 1, item: item) { play.queue(items, at: i) }
+                    ForEach(Array(items.enumerated()), id: \.element.playlistItemId) { i, item in
+                        Group {
+                            if item.isAudio {
+                                AudioEntryRow(item: item).padding(.vertical, 8)
+                            } else {
+                                MacPlaylistRow(index: i + 1, item: item) { play.queue(items, at: i) }
+                            }
+                        }
+                            .contextMenu {
+                                if !item.isAudio { MacItemMenu(item: item); Divider() }
+                                Button("Move Up") { move(i, to: i - 1) }.disabled(i == 0)
+                                Button("Move Down") { move(i, to: i + 1) }.disabled(i == items.count - 1)
+                                Button("Move to Top") { move(i, to: 0) }.disabled(i == 0)
+                                Button("Remove from Playlist", role: .destructive) {
+                                    items.remove(at: i)
+                                    Task { await store.remove([item], from: playlist) }
+                                }
+                            }
                         Divider().opacity(0.4)
                     }
                 }
             }
             .padding(40)
         }
-        .navigationTitle(playlist.displayName)
-        .task { items = (try? await Session.shared.client?.playlistItems(playlist.id)) ?? [] }
+        .navigationTitle(name ?? playlist.displayName)
+        .toolbar {
+            if !Connectivity.shared.isOffline {
+                Menu {
+                    Button("Rename\u{2026}") { renaming = true }
+                    Button("Delete Playlist\u{2026}", role: .destructive) { confirmDelete = true }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .help("Playlist options")
+            }
+        }
+        .sheet(isPresented: $renaming) { RenamePlaylistSheet(playlist: playlist) { name = $0 } }
+        .confirmationDialog("Delete \(name ?? playlist.displayName)?", isPresented: $confirmDelete) {
+            Button("Delete Playlist", role: .destructive) { Task { await store.delete(playlist); dismiss() } }
+        } message: { Text("The titles stay in your library.") }
+        .task(id: store.revision) { items = (try? await Session.shared.client?.playlistItems(playlist.id)) ?? items }
+    }
+
+    private func move(_ from: Int, to: Int) {
+        guard items.indices.contains(from), items.indices.contains(to) else { return }
+        let entry = items.remove(at: from)
+        items.insert(entry, at: to)
+        Task { await store.move(entry, in: playlist, to: to) }
     }
 }
 
@@ -1181,6 +1222,5 @@ private struct MacPlaylistRow: View {
         .padding(.vertical, 8)
         .background(hover ? Color.white.opacity(0.04) : .clear)
         .onHover { hover = $0 }
-        .contextMenu { MacItemMenu(item: item) }
     }
 }

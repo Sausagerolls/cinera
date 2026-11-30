@@ -128,6 +128,11 @@ struct SettingsView: View {
                 NavigationLink { QuickConnectApproveView() } label: {
                     SettingsRow(icon: "qrcode", tint: .teal, title: "Approve a Quick Connect Code")
                 }
+                if ServerAdmin.shared.isAdmin && !Connectivity.shared.isOffline {
+                    NavigationLink { ServerDashboardView().scrollContentBackground(.hidden).background(CineraBackground()) } label: {
+                        SettingsRow(icon: "server.rack", tint: .blue, title: "Server Dashboard")
+                    }
+                }
                 NavigationLink { AdvancedSettingsView() } label: {
                     SettingsRow(icon: "wrench.and.screwdriver", tint: .gray, title: "Advanced")
                 }
@@ -328,6 +333,8 @@ enum LanguageList {
 }
 
 struct DownloadSettingsView: View {
+    @AppStorage(DownloadActivityController.enabledKey) private var liveActivity = true
+
     var body: some View {
         @Bindable var dl = DownloadManager.shared
         Form {
@@ -339,6 +346,11 @@ struct DownloadSettingsView: View {
                     ForEach(1...6, id: \.self) { Text("\($0)").tag($0) }
                 }
                 Toggle("Download on Cellular", isOn: $dl.allowCellular)
+                Toggle(isOn: $liveActivity) {
+                    Text("Progress on Lock Screen")
+                    Text("Shows download progress on the Lock Screen and in the Dynamic Island.")
+                }
+                .onChange(of: liveActivity) { _, on in DownloadActivityController.isEnabled = on }
             } footer: {
                 Text("Downloads continue in the background, even when Cinera is closed.")
             }

@@ -7,6 +7,8 @@ struct PlayerControls: View {
     @Binding var showInfo: Bool
     @Binding var showTools: Bool
     @Binding var showQueue: Bool
+    @Binding var showSubtitleSearch: Bool
+    @Binding var showSyncPlay: Bool
     let close: () -> Void
     let interacted: () -> Void
 
@@ -97,6 +99,7 @@ struct PlayerControls: View {
                         if s.streamIndex == controller.selectedSubtitleIndex { Label(title, systemImage: "checkmark") } else { Text(title) }
                     }
                 }
+                Button { showSubtitleSearch = true } label: { Label("Add Subtitles\u{2026}", systemImage: "plus.bubble") }
             }
         } label: {
             CircleIconLabel(system: controller.selectedSubtitleIndex == nil ? "captions.bubble" : "captions.bubble.fill")
@@ -106,6 +109,9 @@ struct PlayerControls: View {
 
     private var settingsMenu: some View {
         Menu {
+            Button { showSyncPlay = true } label: {
+                Label(SyncPlayManager.shared.isActive ? "SyncPlay Group" : "SyncPlay\u{2026}", systemImage: "person.2")
+            }
             if controller.playMethod != .offline {
                 Menu {
                     ForEach(Bitrate.allCases) { b in
@@ -128,7 +134,9 @@ struct PlayerControls: View {
             Button { showTools = true } label: {
                 Label(controller.sleepTimer == .off ? "Sleep Timer & Adjustments" : "Sleep Timer On", systemImage: "moon.zzz")
             }
-            Button { showInfo = true } label: { Label("Playback Info", systemImage: "info.circle") }
+            Button { controller.showStats.toggle() } label: {
+                Label(controller.showStats ? "Hide Playback Statistics" : "Playback Statistics", systemImage: "chart.bar.doc.horizontal")
+            }
         } label: {
             CircleIconLabel(system: "ellipsis")
         }
@@ -143,6 +151,7 @@ struct PlayerControls: View {
                     .font(.system(size: 30, weight: .medium))
                     .frame(width: 64, height: 64)
             }
+            .opacity(controller.isLive ? 0 : 1).disabled(controller.isLive)
             Button { controller.togglePlay(); interacted() } label: {
                 Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 38, weight: .bold))
@@ -155,6 +164,7 @@ struct PlayerControls: View {
                     .font(.system(size: 30, weight: .medium))
                     .frame(width: 64, height: 64)
             }
+            .opacity(controller.isLive ? 0 : 1).disabled(controller.isLive)
         }
         .buttonStyle(PressScaleStyle())
         .opacity(controller.isBuffering && !controller.isPlaying ? 0 : 1)
@@ -162,7 +172,16 @@ struct PlayerControls: View {
 
     // MARK: Bottom
 
+    @ViewBuilder
     private var bottomBar: some View {
+        if controller.isLive {
+            LiveProgramBar(controller: controller)
+        } else {
+            vodBar
+        }
+    }
+
+    private var vodBar: some View {
         VStack(spacing: 8) {
             Scrubber(controller: controller, interacted: interacted)
             HStack {
@@ -376,32 +395,6 @@ struct PlayerError: View {
         .frame(maxWidth: 420)
         .cineraGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .foregroundStyle(.white)
-    }
-}
-
-struct PlaybackInfoSheet: View {
-    let controller: PlayerController
-    var body: some View {
-        NavigationStack {
-            List {
-                let src = controller.mediaSource
-                LabeledContent("Method", value: (controller.playMethod?.label ?? "—") + (controller.usesMPV ? " · mpv" : ""))
-                LabeledContent("Container", value: src?.container?.uppercased() ?? "—")
-                if let v = src?.videoStream {
-                    LabeledContent("Video", value: [v.codec?.uppercased(), v.width.flatMap { w in v.height.map { "\(w)×\($0)" } }, v.videoRangeType].compactMap { $0 }.joined(separator: " · "))
-                }
-                if let a = controller.audioTracks.first(where: { $0.index == controller.selectedAudioIndex }) {
-                    LabeledContent("Audio", value: a.label)
-                }
-                if let br = src?.bitrate {
-                    LabeledContent("Source Bitrate", value: String(format: "%.1f Mbps", Double(br) / 1_000_000))
-                }
-                LabeledContent("Max Bitrate", value: controller.streamBitrate.label)
-                LabeledContent("HDR Output", value: controller.isHDRContent && PlaybackSettings.shared.hdrEnabled ? "On" : "Off")
-            }
-            .navigationTitle("Playback Info")
-            .navigationBarTitleDisplayMode(.inline)
-        }
     }
 }
 

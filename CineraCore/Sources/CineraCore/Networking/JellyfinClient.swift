@@ -424,8 +424,8 @@ public struct JellyfinClient: Sendable {
     struct NewPlaylist: Encodable { let name: String; let ids: [String]; let userId: String; let mediaType: String }
     struct Created: Decodable { let id: String }
 
-    public func createPlaylist(named name: String, ids: [String]) async throws -> String {
-        let created: Created = try await post("/Playlists", body: NewPlaylist(name: name, ids: ids, userId: try uid, mediaType: "Video"))
+    public func createPlaylist(named name: String, ids: [String], mediaType: String = "Video") async throws -> String {
+        let created: Created = try await post("/Playlists", body: NewPlaylist(name: name, ids: ids, userId: try uid, mediaType: mediaType))
         return created.id
     }
 
@@ -436,7 +436,29 @@ public struct JellyfinClient: Sendable {
             "sortBy": "SortName", "fields": "ChildCount,Overview,DateCreated,PrimaryImageAspectRatio",
             "enableImageTypes": "Primary,Backdrop,Thumb", "imageTypeLimit": "1",
         ])
-        return r.items.filter { $0.name != Watchlist.playlistName }
+        // Music-only playlists belong in a music app (such as Bolera).
+        // Imported playlist files (.m3u beside an album) come in as
+        // "Unknown", so anything not marked Video is checked for videos.
+        let candidates = r.items.filter { $0.name != Watchlist.playlistName && $0.mediaType != "Audio" }
+        let unsure = candidates.filter { $0.mediaType != "Video" }.map(\.id)
+        var noVideo = Set<String>()
+        await withTaskGroup(of: (String, Bool).self) { group in
+            for id in unsure {
+                group.addTask { (id, (try? await self.playlistHasVideo(id)) ?? true) }
+            }
+            for await (id, has) in group where !has { noVideo.insert(id) }
+        }
+        let shown = candidates.filter { !noVideo.contains($0.id) }
+        #if DEBUG
+        DebugLog.write("[Playlists] showing \(shown.map(\.displayName)), hid \(noVideo.count) without video")
+        #endif
+        return shown
+    }
+
+    /// Whether a playlist holds any video (checks the first 100 entries).
+    func playlistHasVideo(_ id: String) async throws -> Bool {
+        let r: ItemsResponse = try await get("/Playlists/\(id)/Items", ["userId": try uid, "limit": "100", "enableImages": "false"])
+        return r.items.contains { $0.isPlayable }
     }
 
     public func playlistItems(_ id: String) async throws -> [BaseItem] {
@@ -453,6 +475,38 @@ public struct JellyfinClient: Sendable {
 
     public func removeFromPlaylist(_ id: String, entryIds: [String]) async throws {
         try await send(try request("DELETE", "/Playlists/\(id)/Items", ["entryIds": entryIds.joined(separator: ",")]))
+    }
+
+    /// Films and episodes watched (fully or partly), most recent first.
+    public func watchHistory(limit: Int = 150) async throws -> [BaseItem] {
+        async let played: ItemsResponse = get("/Items", [
+            "userId": try uid, "recursive": "true", "includeItemTypes": "Movie,Episode",
+            "filters": "IsPlayed", "sortBy": "DatePlayed", "sortOrder": "Descending", "limit": String(limit),
+            "fields": ItemFields.list, "enableImageTypes": "Primary,Backdrop,Thumb", "imageTypeLimit": "1",
+        ])
+        async let partial: ItemsResponse = get("/Items", [
+            "userId": try uid, "recursive": "true", "includeItemTypes": "Movie,Episode",
+            "filters": "IsResumable", "sortBy": "DatePlayed", "sortOrder": "Descending", "limit": "60",
+            "fields": ItemFields.list, "enableImageTypes": "Primary,Backdrop,Thumb", "imageTypeLimit": "1",
+        ])
+        let all = try await played.items + partial.items
+        var seen = Set<String>()
+        return all.filter { seen.insert($0.id).inserted && $0.userData?.lastPlayedDate != nil }
+            .sorted { ($0.userData?.lastPlayedDate ?? .distantPast) > ($1.userData?.lastPlayedDate ?? .distantPast) }
+    }
+
+    /// Moves an entry (by its playlist item id) to a new position.
+    public func movePlaylistItem(_ id: String, entryId: String, to index: Int) async throws {
+        try await send(try request("POST", "/Playlists/\(id)/Items/\(entryId)/Move/\(index)"))
+    }
+
+    public func renamePlaylist(_ id: String, name: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["Name": name])
+        try await send(try request("POST", "/Playlists/\(id)", body: body))
+    }
+
+    public func deleteItem(_ id: String) async throws {
+        try await send(try request("DELETE", "/Items/\(id)"))
     }
 
     public func localTrailers(_ id: String) async throws -> [BaseItem] {
@@ -578,6 +632,7 @@ public struct JellyfinClient: Sendable {
         public var subtitleStreamIndex: Int?
         public var canSeek: Bool? = true
         public var failed: Bool?
+        public var liveStreamId: String?
 
         public init(itemId: String) { self.itemId = itemId }
     }
@@ -592,6 +647,222 @@ public struct JellyfinClient: Sendable {
 
     public func reportStopped(_ r: PlaybackReport) async {
         _ = try? await send(try request("POST", "/Sessions/Playing/Stopped", body: JellyfinCoding.encoder.encode(r)))
+    }
+
+    // MARK: Subtitle search
+
+    /// Subtitles the server's subtitle providers (e.g. the OpenSubtitles
+    /// plugin) can find for a title. `language` is three letters ("eng").
+    public func searchSubtitles(itemId: String, language: String) async throws -> [RemoteSubtitle] {
+        try await get("/Items/\(itemId)/RemoteSearch/Subtitles/\(language)", ["isPerfectMatch": "false"])
+    }
+
+    /// Has the server download a found subtitle and attach it to the title.
+    public func downloadSubtitle(itemId: String, subtitleId: String) async throws {
+        // URLComponents percent-encodes the path itself.
+        _ = try await send(try request("POST", "/Items/\(itemId)/RemoteSearch/Subtitles/\(subtitleId)"))
+    }
+
+    // MARK: Server administration
+
+    public func isAdministrator() async throws -> Bool {
+        struct Policy: Decodable { var isAdministrator: Bool? }
+        struct Me: Decodable { var policy: Policy? }
+        let me: Me = try await get("/Users/Me")
+        return me.policy?.isAdministrator == true
+    }
+
+    public func activeSessions() async throws -> [AdminSession] {
+        try await get("/Sessions", ["activeWithinSeconds": "960"])
+    }
+
+    /// Pause, Unpause or Stop on another session.
+    public func sessionPlayback(_ sessionId: String, _ command: String) async throws {
+        try await send(try request("POST", "/Sessions/\(sessionId)/Playing/\(command)"))
+    }
+
+    public func sendMessage(_ sessionId: String, header: String, text: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["Header": header, "Text": text, "TimeoutMs": 8000])
+        try await send(try request("POST", "/Sessions/\(sessionId)/Message", body: body))
+    }
+
+    public func scheduledTasks() async throws -> [ServerTask] {
+        try await get("/ScheduledTasks", ["isHidden": "false"])
+    }
+
+    public func startTask(_ id: String) async throws {
+        try await send(try request("POST", "/ScheduledTasks/Running/\(id)"))
+    }
+
+    public func stopTask(_ id: String) async throws {
+        try await send(try request("DELETE", "/ScheduledTasks/Running/\(id)"))
+    }
+
+    public func scanAllLibraries() async throws {
+        try await send(try request("POST", "/Library/Refresh"))
+    }
+
+    public func systemInfo() async throws -> ServerSystemInfo {
+        try await get("/System/Info")
+    }
+
+    public func activityLog(limit: Int = 40) async throws -> [ServerActivity] {
+        struct R: Decodable { var items: [ServerActivity] }
+        let r: R = try await get("/System/ActivityLog/Entries", ["limit": String(limit), "startIndex": "0"])
+        return r.items
+    }
+
+    public func restartServer() async throws {
+        try await send(try request("POST", "/System/Restart"))
+    }
+
+    // MARK: SyncPlay
+
+    public func syncPlayGroups() async throws -> [SyncPlayGroup] {
+        try await get("/SyncPlay/List")
+    }
+
+    /// Sends a SyncPlay request (New, Join, Leave, Pause, Unpause, Seek,
+    /// Ready, Buffering, SetNewQueue, Ping…).
+    public func syncPlay(_ action: String, _ body: [String: Any] = [:]) async throws {
+        let data = try JSONSerialization.data(withJSONObject: body)
+        _ = try await send(try request("POST", "/SyncPlay/\(action)", body: data))
+    }
+
+    /// The server's clock, for keeping playback in step:
+    /// (when the request arrived, when the reply left).
+    public func serverTime() async throws -> (received: Date, sent: Date) {
+        struct R: Decodable { var requestReceptionTime: Date; var responseTransmissionTime: Date }
+        let r: R = try await get("/GetUtcTime")
+        return (r.requestReceptionTime, r.responseTransmissionTime)
+    }
+
+    /// The server's WebSocket, which delivers SyncPlay commands. Signs in
+    /// with the Authorization header (servers can refuse `api_key`).
+    public var socketRequest: URLRequest? {
+        guard var c = URLComponents(url: (try? url("/socket", ["deviceId": AppIdentity.deviceId])) ?? baseURL,
+                                    resolvingAgainstBaseURL: false) else { return nil }
+        c.scheme = c.scheme == "https" ? "wss" : "ws"
+        guard let u = c.url else { return nil }
+        var r = URLRequest(url: u)
+        r.setValue(authHeader, forHTTPHeaderField: "Authorization")
+        return r
+    }
+
+    public func sessionCapabilities() async {
+        let body: [String: Any] = ["PlayableMediaTypes": ["Video"], "SupportedCommands": [], "SupportsMediaControl": false]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        _ = try? await send(try request("POST", "/Sessions/Capabilities/Full", body: data))
+    }
+
+    // MARK: Live TV
+
+    public struct LiveTVInfo: Decodable, Sendable {
+        public var isEnabled: Bool?
+        public var enabledUsers: [String]?
+    }
+
+    public func liveTVInfo() async throws -> LiveTVInfo {
+        try await get("/LiveTv/Info")
+    }
+
+    /// Channels with what's on now.
+    public func liveChannels(limit: Int = 500) async throws -> [LiveChannel] {
+        struct R: Decodable { var items: [LiveChannel] }
+        let r: R = try await get("/LiveTv/Channels", [
+            "userId": try uid, "addCurrentProgram": "true", "enableUserData": "true", "limit": String(limit),
+            "enableImageTypes": "Primary,Thumb", "imageTypeLimit": "1", "fields": "ChannelInfo,PrimaryImageAspectRatio",
+            "sortBy": "SortName",
+        ])
+        return r.items
+    }
+
+    /// Programmes between two times, for some channels (nil = all).
+    public func livePrograms(channelIds: [String]?, from: Date, to: Date) async throws -> [BaseItem] {
+        try await liveProgramsWithFlags(channelIds: channelIds, from: from, to: to).items
+    }
+
+    /// Programmes, plus the ids of those that are part of a series (can be
+    /// recorded as a series).
+    public func liveProgramsWithFlags(channelIds: [String]?, from: Date, to: Date) async throws -> (items: [BaseItem], series: Set<String>) {
+        struct Flag: Decodable { var id: String; var isSeries: Bool? }
+        struct Flags: Decodable { var items: [Flag] }
+        let f = ISO8601DateFormatter()
+        let data = try await send(try request("GET", "/LiveTv/Programs", [
+            "userId": try uid, "channelIds": channelIds?.joined(separator: ","),
+            "maxStartDate": f.string(from: to), "minEndDate": f.string(from: from),
+            "fields": "Overview,ChannelInfo", "enableImageTypes": "Primary,Thumb", "imageTypeLimit": "1",
+            "sortBy": "StartDate", "limit": "3000",
+        ]))
+        let r: ItemsResponse = try decode(data)
+        let flags: Flags? = try? decode(data)
+        return (r.items, Set((flags?.items ?? []).filter { $0.isSeries == true }.map(\.id)))
+    }
+
+    public func liveSeriesTimers() async throws -> [LiveSeriesTimer] {
+        struct R: Decodable { var items: [LiveSeriesTimer] }
+        let r: R = try await get("/LiveTv/SeriesTimers", ["sortBy": "SortName"])
+        return r.items
+    }
+
+    /// Records every episode of the series this programme belongs to.
+    public func recordSeries(_ programId: String) async throws {
+        let defaults = try await send(try request("GET", "/LiveTv/Timers/Defaults", ["programId": programId]))
+        _ = try await send(try request("POST", "/LiveTv/SeriesTimers", body: defaults))
+    }
+
+    public func cancelSeriesTimer(_ id: String) async throws {
+        _ = try await send(try request("DELETE", "/LiveTv/SeriesTimers/\(id)"))
+    }
+
+    public func liveRecordings() async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("/LiveTv/Recordings", [
+            "userId": try uid, "fields": ItemFields.list + ",ChannelInfo", "enableImageTypes": "Primary,Thumb,Backdrop",
+            "imageTypeLimit": "1", "isInProgress": nil,
+        ])
+        return r.items
+    }
+
+    public func liveTimers() async throws -> [LiveTimer] {
+        struct R: Decodable { var items: [LiveTimer] }
+        let r: R = try await get("/LiveTv/Timers", ["isActive": nil, "isScheduled": "true"])
+        return r.items
+    }
+
+    /// Schedules a recording with the server's default padding.
+    public func recordProgram(_ programId: String) async throws {
+        let defaults = try await send(try request("GET", "/LiveTv/Timers/Defaults", ["programId": programId]))
+        var req = try request("POST", "/LiveTv/Timers", body: defaults)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        _ = try await send(req)
+    }
+
+    public func cancelTimer(_ id: String) async throws {
+        _ = try await send(try request("DELETE", "/LiveTv/Timers/\(id)"))
+    }
+
+    public func closeLiveStream(_ id: String) async {
+        _ = try? await send(try request("POST", "/LiveStreams/Close", ["liveStreamId": id]))
+    }
+
+    /// This device's playback session on the server (for conversion details).
+    public func currentSession() async throws -> SessionInfo? {
+        let list: [SessionInfo] = try await get("/Sessions", ["deviceId": AppIdentity.deviceId])
+        return list.first
+    }
+
+    public struct UploadSubtitle: Encodable, Sendable {
+        public var language: String
+        public var format: String
+        public var isForced: Bool
+        public var isHearingImpaired: Bool
+        /// The file, base64 encoded.
+        public var data: String
+    }
+
+    /// Attaches a subtitle file to a title on the server.
+    public func uploadSubtitle(itemId: String, _ body: UploadSubtitle) async throws {
+        _ = try await send(try request("POST", "/Videos/\(itemId)/Subtitles", body: try JellyfinCoding.encoder.encode(body)))
     }
 
     public func stopTranscode(playSessionId: String) async {

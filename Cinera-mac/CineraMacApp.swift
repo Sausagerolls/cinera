@@ -54,6 +54,25 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // Handoff from iPhone or iPad. SwiftUI's onContinueUserActivity doesn't
+    // receive Handoff reliably on macOS, so the app delegate takes it.
+    func application(_ application: NSApplication, willContinueUserActivityWithType userActivityType: String) -> Bool {
+        userActivityType == Handoff.activityType
+    }
+
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == Handoff.activityType else { return false }
+        return MainActor.assumeIsolated {
+            NSApp.activate()
+            return DeepLink.shared.handle(handoff: userActivity)
+        }
+    }
+
+    func application(_ application: NSApplication, didFailToContinueUserActivityWithType userActivityType: String, error: any Error) {
+        MainActor.assumeIsolated { DebugLog.write("[Handoff] failed \(userActivityType): \(error.localizedDescription)") }
+    }
+
     @MainActor private static var watchingVolumes = false
     @MainActor private static var statsTimer: Timer?
 
@@ -100,9 +119,13 @@ struct PlayAction {
     var handler: (PlayRequest) -> Void = { _ in }
     func callAsFunction(_ item: BaseItem, from start: TimeInterval? = nil) { handler(PlayRequest(item: item, startAt: start)) }
     /// Plays `items` in order from `index` (a playlist).
-    func queue(_ items: [BaseItem], at index: Int = 0) {
-        guard items.indices.contains(index) else { return }
-        handler(PlayRequest(item: items[index], startAt: nil, queue: items))
+    func queue(_ all: [BaseItem], at index: Int = 0) {
+        // Songs in a mixed playlist are skipped (Cinera plays video).
+        guard all.indices.contains(index) else { return }
+        let start = all[index]
+        let items = all.filter(\.isPlayable)
+        guard let i = items.firstIndex(where: { $0.id == start.id }) ?? items.indices.first else { return }
+        handler(PlayRequest(item: items[i], startAt: nil, queue: items))
     }
 }
 
@@ -148,6 +171,9 @@ struct PlaybackCommands: Commands {
             Button("Skip Intro or Credits") { player?.skipActiveSegment() }
                 .keyboardShortcut("s", modifiers: [])
                 .disabled(player?.activeSegment == nil)
+            Button(player?.showStats == true ? "Hide Playback Statistics" : "Show Playback Statistics") { player?.showStats.toggle() }
+                .keyboardShortcut("i", modifiers: [.command])
+                .disabled(player == nil)
             Button("Next Episode") { player?.playNext() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(player?.nextEpisode == nil)

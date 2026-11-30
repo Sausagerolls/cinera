@@ -51,7 +51,7 @@ public final class Connectivity {
     public func noteServerReachable() {
         if !serverReachable {
             serverReachable = true
-            Task { await OfflineProgressQueue.shared.flush() }
+            Task { await OfflineProgressQueue.shared.flush(); await SubtitleUploads.shared.flush() }
         }
     }
 

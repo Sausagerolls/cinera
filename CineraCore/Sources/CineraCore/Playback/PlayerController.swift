@@ -51,7 +51,11 @@ public final class PlayerController {
         }
         #endif
     }
-    public private(set) var isBuffering = true
+    public private(set) var isBuffering = true {
+        didSet { if isBuffering && !oldValue { noteStall() } }
+    }
+    /// A lower quality to offer after repeated stalls (the user decides).
+    public private(set) var qualitySuggestion: Bitrate?
     public private(set) var currentTime: TimeInterval = 0
     public private(set) var duration: TimeInterval = 0
     public private(set) var bufferedTime: TimeInterval = 0
@@ -63,6 +67,10 @@ public final class PlayerController {
     /// Set while mpv (rather than AVPlayer) is rendering.
     public private(set) var mpv: MPVEngine?
     public var usesMPV: Bool { mpv != nil }
+    /// A Live TV channel: no scrubbing, no resume, the tuner stream is closed after.
+    public var isLive: Bool { item.isChannel }
+    /// Live TV: the programme on now.
+    public private(set) var liveProgram: BaseItem?
     @ObservationIgnored private var mpvVolume: Float = 1
     @ObservationIgnored private var mpvMuted = false
 
@@ -138,6 +146,7 @@ public final class PlayerController {
         applyPreset()
         let resume = startAt ?? (item.progress != nil ? item.resumePosition : 0)
         await load(startAt: resume, audioIndex: nil, subtitleIndex: nil)
+        SyncPlayManager.shared.playerStarted(self)
         await loadExtras()
     }
 
@@ -156,11 +165,15 @@ public final class PlayerController {
         keepDisplayAwake(false)
         countdownTask?.cancel()
         NowPlaying.clear()
+        endHandoff()
+        SyncPlayManager.shared.playerStopped(self)
+        statsTask?.cancel()
         player.pause()
         await reportStopped()
         if let sid = playSessionId, playMethod == .transcode || playMethod == .directStream {
             await client?.stopTranscode(playSessionId: sid)
         }
+        if let live = mediaSource?.liveStreamId { await client?.closeLiveStream(live) }
         player.replaceCurrentItem(with: nil)
         mpv?.destroy()
         mpv = nil
@@ -230,7 +243,8 @@ public final class PlayerController {
         let profile = DeviceProfile.make(bitrate: streamBitrate.rawValue, purpose: wantMPV ? .mpv : .streaming)
         var req = JellyfinClient.PlaybackInfoRequest(deviceProfile: profile)
         req.maxStreamingBitrate = streamBitrate.rawValue
-        req.startTimeTicks = startAt.ticks
+        req.startTimeTicks = isLive ? nil : startAt.ticks
+        if isLive, let previous = mediaSource?.liveStreamId { await client.closeLiveStream(previous) }
         req.audioStreamIndex = audioIndex
         req.subtitleStreamIndex = subtitleIndex
         req.mediaSourceId = mediaSource?.id
@@ -452,16 +466,19 @@ public final class PlayerController {
     public func togglePlay() { isPlaying ? pause() : play() }
 
     public func play() {
+        if SyncPlayManager.shared.intercept(play: true, seek: nil, from: self) { return }
         if didFinish { didFinish = false; seek(to: 0) }
         if let mpv { mpv.play() } else { player.play() }
     }
 
     public func pause() {
+        if SyncPlayManager.shared.intercept(play: false, seek: nil, from: self) { return }
         if let mpv { mpv.pause() } else { player.pause() }
         Task { await reportProgress(force: true) }
     }
 
     public func seek(to time: TimeInterval) {
+        if SyncPlayManager.shared.intercept(play: nil, seek: time, from: self) { return }
         let t = min(max(time, 0), max(duration - 1, 0))
         currentTime = t
         subtitleText = subtitleDoc?.text(at: t - subtitleDelay)
@@ -477,8 +494,8 @@ public final class PlayerController {
     }
 
     public func skip(by seconds: TimeInterval) { seek(to: currentTime + seconds) }
-    public func skipForward() { skip(by: Double(settings.skipForwardSeconds)) }
-    public func skipBackward() { skip(by: -Double(settings.skipBackSeconds)) }
+    public func skipForward() { if !isLive { skip(by: Double(settings.skipForwardSeconds)) } }
+    public func skipBackward() { if !isLive { skip(by: -Double(settings.skipBackSeconds)) } }
 
     public var volume: Float {
         get { mpv != nil ? mpvVolume : player.volume }
@@ -635,6 +652,375 @@ public final class PlayerController {
         guard playMethod != .offline, playMethod != .fromMac else { return }
         let t = currentTime
         Task { await load(startAt: t, audioIndex: selectedAudioIndex, subtitleIndex: burnedInSubtitle, keepSubtitle: currentTextSubtitle) }
+    }
+
+    // MARK: Quality suggestion
+
+    @ObservationIgnored private var stalls: [Date] = []
+    @ObservationIgnored private var suggestionDeclinedFor: String?
+
+    /// Counts pauses to load once playback is under way. Two within 90
+    /// seconds while streaming offers a lower quality; nothing changes
+    /// unless the user agrees.
+    private func noteStall(ignoreSpeed: Bool = false) {
+        guard currentTime > 3, playMethod != .offline, playMethod != .fromMac, !isScrubbing else { return }
+        let now = Date()
+        stalls = stalls.filter { now.timeIntervalSince($0) < 90 } + [now]
+        guard stalls.count >= 2, qualitySuggestion == nil, suggestionDeclinedFor != item.id else { return }
+        let current = min(streamBitrate.rawValue, mediaSource?.bitrate ?? streamBitrate.rawValue)
+        let lower = Bitrate.allCases.filter { $0.rawValue < current && $0 != .max }.sorted { $0.rawValue > $1.rawValue }
+        guard !lower.isEmpty else { return }
+        // Aim at about 70% of the measured network speed, if known. If the
+        // connection is clearly fast enough, a lower quality won't help
+        // (the hold-up is elsewhere, e.g. the server), so don't suggest it.
+        let speed = measuredSpeed()
+        if !ignoreSpeed, let speed, speed > Double(current) * 3 {
+            DebugLog.write("[Player] \(stalls.count) stalls but network \(String(format: "%.1f", speed / 1_000_000)) Mbps is ample; no suggestion")
+            return
+        }
+        let pick = speed.flatMap { s in lower.first { Double($0.rawValue) <= s * 0.7 } } ?? lower.first
+        DebugLog.write("[Player] \(stalls.count) stalls, suggesting \(pick?.label ?? "-") (speed \(speed.map { String(format: "%.1f Mbps", $0 / 1_000_000) } ?? "unknown"))")
+        qualitySuggestion = pick
+    }
+
+    private func measuredSpeed() -> Double? {
+        if let mpv, let s = mpv.double("cache-speed"), s > 0 { return s * 8 }
+        if let e = player.currentItem?.accessLog()?.events.last, e.observedBitrate > 0 { return e.observedBitrate }
+        return nil
+    }
+
+    #if DEBUG
+    /// Test hook: pretend playback stalled twice.
+    public func debugSimulateStalls() {
+        stalls = [Date().addingTimeInterval(-20)]
+        noteStall(ignoreSpeed: true)
+    }
+    #endif
+
+    public func acceptQualitySuggestion() {
+        guard let b = qualitySuggestion else { return }
+        qualitySuggestion = nil
+        stalls = []
+        suggestionDeclinedFor = item.id
+        setBitrate(b)
+    }
+
+    /// Not now: don't ask again for this title.
+    public func dismissQualitySuggestion() {
+        qualitySuggestion = nil
+        suggestionDeclinedFor = item.id
+    }
+
+    // MARK: Live TV
+
+    @ObservationIgnored private var liveProgramCheckedAt = Date.distantPast
+
+    private func refreshLiveProgram() {
+        guard Date().timeIntervalSince(liveProgramCheckedAt) > 20 else { return }
+        liveProgramCheckedAt = Date()
+        let store = LiveTVStore.shared
+        if let ch = store.channels.first(where: { $0.id == item.id }), let now = store.nowAndNext(ch).now,
+           (now.endDate ?? .distantPast) > Date() {
+            liveProgram = now
+            return
+        }
+        Task {
+            guard let client else { return }
+            let now = Date()
+            let list = (try? await client.livePrograms(channelIds: [item.id], from: now, to: now.addingTimeInterval(60))) ?? []
+            liveProgram = list.first { ($0.startDate ?? .distantFuture) <= now && now < ($0.endDate ?? .distantPast) }
+        }
+    }
+
+    // MARK: Playback statistics
+
+    /// The live statistics panel over the video.
+    public var showStats = false {
+        didSet {
+            statsTask?.cancel()
+            statsTask = nil
+            serverTranscode = nil
+            if showStats { startStatsPolling() }
+        }
+    }
+    /// The server's conversion details, polled while the panel is open.
+    public private(set) var serverTranscode: TranscodingInfo?
+    @ObservationIgnored private var statsTask: Task<Void, Never>?
+
+    private func startStatsPolling() {
+        statsTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if self.playMethod == .transcode || self.playMethod == .directStream, let client = self.client {
+                    self.serverTranscode = (try? await client.currentSession())?.transcodingInfo
+                } else {
+                    self.serverTranscode = nil
+                }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    public struct StatRow: Identifiable, Sendable {
+        public var id: String { title }
+        public let title: String
+        public let value: String
+        /// Draws attention (stalls, dropped frames, conversion).
+        public var warn = false
+    }
+
+    /// A snapshot for the statistics panel. Call about once a second.
+    public func statsRows() -> [StatRow] {
+        var rows: [StatRow] = []
+        func add(_ t: String, _ v: String?, warn: Bool = false) { if let v, !v.isEmpty { rows.append(StatRow(title: t, value: v, warn: warn)) } }
+        func mbps(_ bits: Double) -> String { bits >= 1_000_000 ? String(format: "%.1f Mbps", bits / 1_000_000) : String(format: "%.0f kbps", bits / 1000) }
+
+        let src = mediaSource
+        let method: String
+        switch playMethod {
+        case .directPlay: method = "Direct Play"
+        case .directStream: method = "Direct Stream (remuxed)"
+        case .transcode: method = "Converting on server"
+        case .offline: method = "Downloaded file"
+        case .fromMac: method = "From your Mac"
+        case nil: method = "Starting"
+        }
+        add("Playback", method + " \u{00B7} " + (usesMPV ? "mpv" : "AVPlayer"), warn: playMethod == .transcode)
+
+        // Source file.
+        if let v = src?.videoStream {
+            let res = v.width.flatMap { w in v.height.map { "\(w)\u{00D7}\($0)" } }
+            add("Source Video", [v.codec?.uppercased(), res, v.videoRangeType, v.realFrameRate.map { Self.fps($0) }]
+                .compactMap { $0 }.joined(separator: " \u{00B7} "))
+        }
+        if let a = (audioTracks.first { $0.index == selectedAudioIndex }) ?? src?.audioStreams.first {
+            add("Source Audio", [a.codec?.uppercased(), a.channels.map { "\($0) ch" }, a.language == "und" ? nil : a.language].compactMap { $0 }.joined(separator: " \u{00B7} "))
+        }
+        add("Container", [src?.container?.uppercased(), src?.bitrate.map { mbps(Double($0)) }].compactMap { $0 }.joined(separator: " \u{00B7} "))
+
+        // What's actually playing.
+        if let mpv {
+            let w = mpv.string("video-params/w"), h = mpv.string("video-params/h")
+            add("Decoding", [mpv.string("video-format")?.uppercased(), (w != nil && h != nil) ? "\(w!)\u{00D7}\(h!)" : nil,
+                             mpv.string("hwdec-current").map { $0 == "no" ? "software" : "hardware (\($0))" }]
+                .compactMap { $0 }.joined(separator: " \u{00B7} "))
+            if let fps = mpv.double("estimated-vf-fps") { add("Frame Rate", Self.fps(fps)) }
+            if let vb = mpv.double("video-bitrate") {
+                add("Bitrate", [mbps(vb), mpv.double("audio-bitrate").map { "audio " + mbps($0) }].compactMap { $0 }.joined(separator: " \u{00B7} "))
+            }
+            let drops = (Int(mpv.string("frame-drop-count") ?? "") ?? 0) + (Int(mpv.string("decoder-frame-drop-count") ?? "") ?? 0)
+            add("Dropped Frames", "\(drops)", warn: drops > 0)
+            if let ahead = mpv.double("demuxer-cache-duration") { add("Buffered Ahead", String(format: "%.0f s", ahead), warn: ahead < 3 && playMethod != .offline) }
+            if let speed = mpv.double("cache-speed"), speed > 0 { add("Download Speed", mbps(speed * 8)) }
+            if let gamma = mpv.string("video-params/gamma"), let prim = mpv.string("video-params/primaries") {
+                add("Colour", "\(prim) \u{00B7} \(gamma)" + (isHDRContent && PlaybackSettings.shared.hdrEnabled ? " \u{00B7} HDR out" : ""))
+            }
+        } else if let item = player.currentItem {
+            let size = item.presentationSize
+            if size.width > 0 { add("Picture", "\(Int(size.width))\u{00D7}\(Int(size.height))" + (isHDRContent && PlaybackSettings.shared.hdrEnabled ? " \u{00B7} HDR" : "")) }
+            if let e = item.accessLog()?.events.last {
+                if e.indicatedBitrate > 0 { add("Stream Bitrate", mbps(e.indicatedBitrate)) }
+                if e.observedBitrate > 0 { add("Network Speed", mbps(e.observedBitrate)) }
+                add("Dropped Frames", "\(max(e.numberOfDroppedVideoFrames, 0))", warn: e.numberOfDroppedVideoFrames > 0)
+                add("Stalls", "\(max(e.numberOfStalls, 0))", warn: e.numberOfStalls > 0)
+            }
+            if let range = item.loadedTimeRanges.map(\.timeRangeValue).first(where: { $0.containsTime(item.currentTime()) }) {
+                let ahead = range.end.seconds - item.currentTime().seconds
+                if ahead.isFinite { add("Buffered Ahead", String(format: "%.0f s", max(ahead, 0)), warn: ahead < 3 && playMethod != .offline) }
+            }
+        }
+
+        // The server's side of a conversion.
+        if let t = serverTranscode {
+            let video = t.isVideoDirect == true ? "video copied" : [t.videoCodec?.uppercased(), t.width.flatMap { w in t.height.map { "\(w)\u{00D7}\($0)" } }].compactMap { $0 }.joined(separator: " ")
+            let audio = t.isAudioDirect == true ? "audio copied" : [t.audioCodec?.uppercased(), t.audioChannels.map { "\($0) ch" }].compactMap { $0 }.joined(separator: " ")
+            add("Server Output", [video, audio, t.bitrate.map { mbps(Double($0)) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
+            var speed: [String] = []
+            if let f = t.framerate { speed.append(String(format: "%.0f fps", f)) }
+            if let fps = mediaSource?.videoStream?.realFrameRate, let f = t.framerate, fps > 0 { speed.append(String(format: "%.1f\u{00D7} real time", f / Double(fps))) }
+            if let hw = t.hardwareAccelerationType, !hw.isEmpty, hw.lowercased() != "none" { speed.append(hw) } else { speed.append("software") }
+            if let p = t.completionPercentage { speed.append(String(format: "%.0f%% done", p)) }
+            add("Server Speed", speed.joined(separator: " \u{00B7} "), warn: (t.framerate ?? 99) < Double(mediaSource?.videoStream?.realFrameRate ?? 0))
+            if let reasons = t.transcodeReasons, !reasons.isEmpty {
+                add("Why Converting", reasons.map(Self.reasonText).joined(separator: ", "), warn: true)
+            }
+        }
+
+        // Subtitles.
+        if let i = selectedSubtitleIndex, let s = subtitleOptions.first(where: { $0.streamIndex == i }) {
+            let how = !s.isText && mpv == nil ? "burned in by server" : usesMPV ? "drawn by mpv" : "drawn by Cinera"
+            add("Subtitles", "\(s.label) \u{00B7} \(how)", warn: !s.isText && mpv == nil)
+        }
+        add("Max Bitrate", streamBitrate.label)
+        return rows
+    }
+
+    static func fps(_ f: Double) -> String {
+        var s = String(format: "%.3f", f)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return s + " fps"
+    }
+
+    /// Jellyfin's transcode reasons in plain words.
+    static func reasonText(_ r: String) -> String {
+        switch r {
+        case "ContainerNotSupported": return "container not supported"
+        case "VideoCodecNotSupported": return "video codec not supported"
+        case "AudioCodecNotSupported": return "audio codec not supported"
+        case "SubtitleCodecNotSupported": return "subtitles need burning in"
+        case "AudioIsExternal": return "external audio"
+        case "SecondaryAudioNotSupported": return "second audio track"
+        case "VideoProfileNotSupported": return "video profile"
+        case "VideoLevelNotSupported": return "video level"
+        case "VideoResolutionNotSupported": return "resolution too high"
+        case "VideoBitDepthNotSupported": return "bit depth"
+        case "VideoFramerateNotSupported": return "frame rate"
+        case "RefFramesNotSupported": return "reference frames"
+        case "AnamorphicVideoNotSupported": return "anamorphic video"
+        case "InterlacedVideoNotSupported": return "interlaced video"
+        case "AudioChannelsNotSupported": return "too many audio channels"
+        case "AudioProfileNotSupported": return "audio profile"
+        case "AudioSampleRateNotSupported": return "audio sample rate"
+        case "AudioBitDepthNotSupported": return "audio bit depth"
+        case "ContainerBitrateExceedsLimit", "VideoBitrateNotSupported", "AudioBitrateNotSupported": return "over your bitrate limit"
+        case "UnknownVideoStreamInfo", "UnknownAudioStreamInfo": return "unknown stream details"
+        case "DirectPlayError": return "direct play failed"
+        case "VideoRangeTypeNotSupported": return "HDR type not supported"
+        default: return r
+        }
+    }
+
+    // MARK: Handoff
+
+    @ObservationIgnored private var handoff: NSUserActivity?
+    @ObservationIgnored private var handoffUpdated = Date.distantPast
+
+    /// Offers what's playing to the user's other devices, at the current
+    /// position. Downloads and titles from the Mac keep their server id, so
+    /// the other device can play its own copy or stream it.
+    private func updateHandoff() {
+        guard let account = Session.shared.current, currentTime > 0 else { return }
+        guard Date().timeIntervalSince(handoffUpdated) > 5 else { return }
+        handoffUpdated = Date()
+        if handoff == nil {
+            let a = NSUserActivity(activityType: Handoff.activityType)
+            a.isEligibleForHandoff = true
+            a.isEligibleForSearch = false
+            handoff = a
+            DebugLog.write("[Handoff] offering \(item.id)")
+        }
+        guard let a = handoff else { return }
+        a.title = item.isEpisode ? "\(item.seriesName ?? "") \u{2013} \(item.displayName)" : Fmt.title(item)
+        a.userInfo = Handoff.userInfo(itemId: item.id, position: currentTime, account: account)
+        a.needsSave = true
+        #if canImport(UIKit)
+        // Scene-based apps: the scene's activity is the one iOS advertises.
+        if let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }),
+           scene.userActivity !== a {
+            scene.userActivity = a
+        }
+        #endif
+        a.becomeCurrent()
+    }
+
+    private func endHandoff() {
+        #if canImport(UIKit)
+        for scene in UIApplication.shared.connectedScenes where scene.userActivity === handoff { scene.userActivity = nil }
+        #endif
+        handoff?.invalidate()
+        handoff = nil
+    }
+
+    // MARK: Online subtitles
+
+    /// Subtitle search needs the server (not a download or the Mac).
+    public var canSearchSubtitles: Bool {
+        client != nil && !Connectivity.shared.isOffline && playMethod != .offline && playMethod != .fromMac
+    }
+
+    public func searchSubtitles(language: String) async throws -> [RemoteSubtitle] {
+        guard let client else { throw JellyfinError.message("Not connected.") }
+        let found = try await client.searchSubtitles(itemId: item.id, language: language)
+        // Best first: exact file matches, then the most downloaded.
+        return found.sorted {
+            if ($0.isHashMatch ?? false) != ($1.isHashMatch ?? false) { return $0.isHashMatch ?? false }
+            return ($0.downloadCount ?? 0) > ($1.downloadCount ?? 0)
+        }
+    }
+
+    /// Has the server fetch the subtitle, then adds it to the track list
+    /// and turns it on, without restarting playback.
+    public func addOnlineSubtitle(_ subtitle: RemoteSubtitle) async throws {
+        guard let client else { throw JellyfinError.message("Not connected.") }
+        let known = Set(subtitleOptions.map(\.streamIndex))
+        try await client.downloadSubtitle(itemId: item.id, subtitleId: subtitle.id)
+        DebugLog.write("[Subtitles] downloaded \(subtitle.id) for \(item.id)")
+        // The server saves the file and rescans the title: wait for the new track.
+        for attempt in 0..<12 {
+            if attempt > 0 { try await Task.sleep(for: .seconds(1)) }
+            let full = try await client.item(item.id)
+            guard let source = full.mediaSources?.first(where: { $0.id == mediaSource?.id }) ?? full.mediaSources?.first else { continue }
+            let added = source.subtitleStreams.filter { !known.contains($0.index) && ($0.isTextSubtitleStream ?? true) }
+            guard let new = added.first else { continue }
+            for s in added {
+                let url = s.deliveryUrl.flatMap { client.absolute($0) }
+                    ?? client.subtitleURL(itemId: item.id, sourceId: source.id, index: s.index)
+                subtitleOptions.append(SubtitleOption(streamIndex: s.index, label: s.label, language: s.language,
+                                                      isForced: s.isForced ?? false, isText: true, url: url))
+            }
+            selectSubtitle(new.index)
+            // Downloaded title: keep a copy so it's there offline too.
+            if DownloadManager.shared.isDownloaded(item.id) {
+                for s in added {
+                    guard let url = client.subtitleURL(itemId: item.id, sourceId: source.id, index: s.index, format: "vtt"),
+                          let data = try? await URLSession.shared.data(from: url).0 else { continue }
+                    DownloadManager.shared.addSubtitle(item.id, data: data, streamIndex: s.index, label: s.label,
+                                                       language: s.language, isForced: s.isForced ?? false)
+                }
+            }
+            return
+        }
+        throw JellyfinError.message("The server saved the subtitle but hasn't added it yet. Try again in a moment.")
+    }
+
+    /// Plays a subtitle file the user picked, keeps it with the download
+    /// (when the title is downloaded) and optionally uploads it to the
+    /// server. Returns a note for the user, if any.
+    public func addSubtitleFile(_ data: Data, fileName: String, language: String, isForced: Bool,
+                                isHearingImpaired: Bool, upload: Bool) async throws -> String? {
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        guard ["srt", "vtt"].contains(ext) else { throw JellyfinError.message("Choose an SRT or WebVTT subtitle file.") }
+        let raw = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+        guard !SubtitleDocument.parse(raw).cues.isEmpty else { throw JellyfinError.message("That file doesn't contain any subtitles Cinera can read.") }
+
+        // Added files get their own (negative) numbers so they never clash
+        // with the server's tracks.
+        let index = -1000 - subtitleOptions.filter { $0.streamIndex <= -1000 }.count
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("added-subtitles", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("\(item.id).\(abs(index)).\(ext)")
+        try data.write(to: file)
+        let name = Locale.current.localizedString(forLanguageCode: Languages.normalise(language) ?? language) ?? language
+        let label = "\(name) (\((fileName as NSString).deletingPathExtension))"
+        subtitleOptions.append(SubtitleOption(streamIndex: index, label: label, language: language,
+                                              isForced: isForced, isText: true, url: file))
+        selectSubtitle(index)
+
+        var notes: [String] = []
+        if DownloadManager.shared.isDownloaded(item.id) {
+            DownloadManager.shared.addSubtitle(item.id, data: data, streamIndex: index, label: label,
+                                               language: language, isForced: isForced, fileExtension: ext)
+            notes.append("Saved with the download.")
+        }
+        if upload {
+            switch await SubtitleUploads.shared.upload(itemId: item.id, fileName: fileName, data: data, format: ext,
+                                                       language: language, isForced: isForced, isHearingImpaired: isHearingImpaired) {
+            case .success: notes.append("Uploaded to your server.")
+            case .failure(let e): notes.append(e.localizedDescription)
+            }
+        }
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
     private func applyDefaultSubtitle(preferred: SubtitleOption?) {
@@ -907,6 +1293,8 @@ public final class PlayerController {
             pause()
         }
         NowPlaying.update(self)
+        updateHandoff()
+        if isLive, (liveProgram?.endDate ?? .distantPast) < Date() { refreshLiveProgram() }
         if let doc = subtitleDoc {
             let s = doc.text(at: currentTime - subtitleDelay)
             if s != subtitleText { subtitleText = s }
@@ -942,6 +1330,8 @@ public final class PlayerController {
         r.playMethod = (playMethod == .offline || playMethod == .fromMac ? PlayMethod.directPlay : playMethod)?.rawValue
         r.audioStreamIndex = selectedAudioIndex
         r.subtitleStreamIndex = selectedSubtitleIndex
+        r.liveStreamId = mediaSource?.liveStreamId
+        if isLive { r.canSeek = false }
         return r
     }
 

@@ -24,10 +24,13 @@ struct RootView: View {
         }
         .onOpenURL { DeepLink.shared.handle(url: $0) }
         .onContinueUserActivity(CSSearchableItemActionType) { DeepLink.shared.handle(activity: $0) }
+        .onContinueUserActivity(Handoff.activityType) { DeepLink.shared.handle(handoff: $0) }
         .onChange(of: DeepLink.shared.pendingPlay) { _, item in
             guard let item else { return }
+            let start = DeepLink.shared.pendingPlayStart
             DeepLink.shared.pendingPlay = nil
-            presenter.play(item)
+            DeepLink.shared.pendingPlayStart = nil
+            presenter.play(item, from: start)
         }
         .task {
             CloudSettings.shared.start()
@@ -37,7 +40,7 @@ struct RootView: View {
 }
 
 enum AppTab: Hashable {
-    case home, films, shows, downloads, search, settings
+    case home, films, shows, liveTV, downloads, search, settings
     case library(String)
 }
 
@@ -72,6 +75,11 @@ struct MainTabView: View {
                 TabStack {
                     LibraryView(title: "TV Shows", libraries: library.showLibraries, types: [.series])
                         .id(library.showLibraries.map(\.id))
+                }
+            }
+            if LiveTVStore.shared.isAvailable && !connectivity.isOffline {
+                Tab("Live TV", systemImage: "dot.radiowaves.left.and.right", value: AppTab.liveTV) {
+                    TabStack { LiveTVTab() }
                 }
             }
             if usesSidebar {
@@ -116,6 +124,8 @@ struct MainTabView: View {
                     .transition(.identity)
             }
         }
+        .newPlaylistSheet()
+        .onChange(of: WidgetPublisher.key, initial: true) { WidgetPublisher.publish() }
         .onAppear { drawer.enabled = hSize == .regular && !usesSidebar }
         .onChange(of: usesSidebar) { _, side in drawer.enabled = hSize == .regular && !side; if side { drawer.close() } }
         // Small pill above the tab bar instead of a strip over the navigation
@@ -183,9 +193,12 @@ extension MainTabView {
         case .home: tab = .home; homePath = NavigationPath()
         case .films: tab = .films
         case .shows: tab = .shows
+        case .liveTV: tab = .liveTV
         case .search: tab = .search
         case .settings: tab = .settings
         case .downloads: push(DownloadsRoute())
+        case .history: push(HistoryRoute())
+        case .server: push(ServerRoute())
         case .playlists: push(PlaylistsRoute())
         case .collections: push(LibraryLink(title: "Collections", libraries: [], types: [.boxSet]))
         case .library(let lib): push(LibraryLink(title: lib.displayName, libraries: [lib], types: lib.libraryKind.itemTypes))
@@ -202,7 +215,7 @@ extension MainTabView {
 /// iPad slide-out sidebar shown over the bottom-tab layout.
 @Observable
 final class SidebarDrawer {
-    enum Destination { case home, films, shows, search, settings, downloads, playlists, collections, library(BaseItem) }
+    enum Destination { case home, films, shows, liveTV, search, settings, downloads, playlists, collections, history, server, library(BaseItem) }
     var isOpen = false
     var enabled = false
     func open() { withAnimation(.spring(duration: 0.35, bounce: 0.1)) { isOpen = true } }
@@ -259,10 +272,17 @@ struct SidebarDrawerView: View {
                 row("Home", "house.fill", .home)
                 row("Films", "film", .films)
                 row("TV Shows", "tv", .shows)
+                if LiveTVStore.shared.isAvailable && !Connectivity.shared.isOffline {
+                    row("Live TV", "dot.radiowaves.left.and.right", .liveTV)
+                }
                 row("Search", "magnifyingglass", .search)
                 row("Downloads", "arrow.down.circle", .downloads)
                 row("Collections", "square.stack", .collections)
                 row("Playlists", "music.note.list", .playlists)
+                row("History", "clock.arrow.circlepath", .history)
+                if ServerAdmin.shared.isAdmin && !Connectivity.shared.isOffline {
+                    row("Server", "server.rack", .server)
+                }
 
                 if !library.visibleLibraries.isEmpty && !Connectivity.shared.isOffline {
                     Text("Libraries").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -337,6 +357,12 @@ struct TabStack<Content: View>: View {
                 .navigationDestination(for: PlaylistsRoute.self) { _ in
                     PlaylistsView().background(CineraBackground())
                 }
+                .navigationDestination(for: HistoryRoute.self) { _ in
+                    HistoryPage().background(CineraBackground())
+                }
+                .navigationDestination(for: ServerRoute.self) { _ in
+                    ServerDashboardView().scrollContentBackground(.hidden).background(CineraBackground())
+                }
                 .navigationDestination(for: LibraryLink.self) { link in
                     LibraryView(title: link.title, libraries: link.libraries, types: link.types)
                         .background(CineraBackground())
@@ -361,6 +387,16 @@ struct TabStack<Content: View>: View {
 }
 
 struct DownloadsRoute: Hashable {}
+struct HistoryRoute: Hashable {}
+struct ServerRoute: Hashable {}
+
+/// Watch history, playing through the app's player.
+struct HistoryPage: View {
+    @Environment(PlayerPresenter.self) private var presenter
+    var body: some View {
+        WatchHistoryView { item, start in presenter.play(item, from: start) }
+    }
+}
 
 /// Navigation value for "see all" links.
 struct LibraryLink: Hashable {
@@ -404,5 +440,13 @@ extension EnvironmentValues {
     var realHorizontalSizeClass: UserInterfaceSizeClass? {
         get { self[RealSizeClassKey.self] }
         set { self[RealSizeClassKey.self] = newValue }
+    }
+}
+
+/// Live TV in a tab, playing through the app's player.
+struct LiveTVTab: View {
+    @Environment(PlayerPresenter.self) private var presenter
+    var body: some View {
+        LiveTVView { presenter.play($0) }
     }
 }

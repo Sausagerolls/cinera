@@ -16,6 +16,8 @@ public final class DeepLink {
     public var pendingOpen: BaseItem?
     /// Start playing this item.
     public var pendingPlay: BaseItem?
+    /// Where to start `pendingPlay` (nil = resume as usual).
+    public var pendingPlayStart: TimeInterval?
 
     private init() {}
 
@@ -49,11 +51,34 @@ public final class DeepLink {
         if let item = await resolve(id) { pendingOpen = item }
     }
 
-    public func play(id: String) async {
-        if let item = await resolve(id) { pendingPlay = item }
+    public func play(id: String, start: TimeInterval? = nil) async {
+        if let item = await resolve(id) { pendingPlayStart = start; pendingPlay = item }
     }
 
-    public func play(_ item: BaseItem) { pendingPlay = item }
+    public func play(_ item: BaseItem) { pendingPlayStart = nil; pendingPlay = item }
+
+    /// Picks up a title playing on another of the user's devices (Handoff).
+    @discardableResult
+    public func handle(handoff activity: NSUserActivity) -> Bool {
+        guard activity.activityType == Handoff.activityType,
+              let info = activity.userInfo, let id = info["itemId"] as? String else { return false }
+        DebugLog.write("[Handoff] received \(id)")
+        let position = info["position"] as? Double
+        // Same server and user as the other device: switch account if needed.
+        let server = info["serverURL"] as? String, user = info["userId"] as? String
+        let serverId = info["serverId"] as? String
+        let session = Session.shared
+        if let user, session.current?.userId != user || (session.current?.serverURL != server && session.current?.serverId != serverId),
+           let match = session.accounts.first(where: { $0.userId == user && ($0.serverURL == server || ($0.serverId != nil && $0.serverId == serverId)) }) {
+            session.switchTo(match)
+        }
+        Task {
+            guard let item = await resolve(id) else { return }
+            pendingPlayStart = position.map { max(0, $0 - 3) }   // a moment of overlap
+            pendingPlay = item
+        }
+        return true
+    }
 
     private func resolve(_ id: String) async -> BaseItem? {
         if let client = Session.shared.client, !Connectivity.shared.isOffline, let item = try? await client.item(id) {
@@ -99,5 +124,18 @@ public enum SpotlightIndex {
 
     public static func clear() {
         CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: [domain]) { _ in }
+    }
+}
+
+/// Continue watching on another device.
+public enum Handoff {
+    /// Also listed under NSUserActivityTypes in both apps' Info.plist.
+    public static let activityType = "com.giantmushroom.cinera.watching"
+
+    static func userInfo(itemId: String, position: TimeInterval, account: Account) -> [String: Any] {
+        var info: [String: Any] = ["itemId": itemId, "position": position,
+                                   "serverURL": account.serverURL, "userId": account.userId]
+        if let id = account.serverId { info["serverId"] = id }
+        return info
     }
 }

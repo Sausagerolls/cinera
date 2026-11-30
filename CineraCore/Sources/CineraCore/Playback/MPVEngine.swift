@@ -161,6 +161,19 @@ public final class MPVEngine: @unchecked Sendable {
         mpv_set_property_string(mpv, name, value)
     }
 
+    /// Reads a property as text (nil when unavailable). Thread-safe.
+    public func string(_ name: String) -> String? {
+        guard let mpv, let c = mpv_get_property_string(mpv, name) else { return nil }
+        defer { mpv_free(c) }
+        return String(cString: c)
+    }
+
+    public func double(_ name: String) -> Double? {
+        guard let mpv else { return nil }
+        var v = 0.0
+        return mpv_get_property(mpv, name, MPV_FORMAT_DOUBLE, &v) >= 0 ? v : nil
+    }
+
     // MARK: Plumbing
 
     private func set(_ name: String, _ value: String) {
