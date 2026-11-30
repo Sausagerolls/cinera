@@ -402,6 +402,25 @@ public final class DownloadManager {
         return (try? JellyfinCoding.decoder.decode([String: UserItemData].self, from: d)) ?? [:]
     }()
 
+    /// Marked watched or unwatched by hand: set exactly (also episodes of a
+    /// show or season marked as a whole).
+    public func setWatched(_ id: String, _ played: Bool) {
+        let ids = records.values.filter { $0.id == id || $0.seriesId == id || $0.item.seasonId == id }.map(\.id)
+        for rid in ids {
+            var ud = records[rid]!.item.userData ?? UserItemData()
+            ud.played = played
+            ud.playbackPositionTicks = 0
+            ud.playedPercentage = nil
+            records[rid]!.item.userData = ud
+        }
+        if var ud = watchState[id] {
+            ud.played = played; ud.playbackPositionTicks = 0
+            watchState[id] = ud
+            if let d = try? JellyfinCoding.encoder.encode(watchState) { UserDefaults.standard.set(d, forKey: "dl.watchState") }
+        }
+        if !ids.isEmpty { save() }
+    }
+
     public func notePosition(_ id: String, position: TimeInterval, played: Bool) {
         guard records[id] != nil else {
             var ud = watchState[id] ?? UserItemData()
@@ -523,7 +542,63 @@ public final class DownloadManager {
 
     /// Re-evaluates every Smart Sync rule: queues new episodes, removes
     /// watched ones the rule no longer wants. Pro only.
+    /// What to save for a download's artwork. An episode's "primary" is its
+    /// own still, not the show poster the display fallback would give.
+    @MainActor
+    static func artworkSource(_ item: BaseItem, _ type: ImageType, client: JellyfinClient) -> URL? {
+        if item.isEpisode, type == .primary {
+            return client.imageURL(itemId: item.id, type: .primary, tag: nil, width: 800)
+        }
+        return item.imageURL(type, width: type == .backdrop ? 1920 : 800)
+    }
+
+    /// Downloads saved before the fix kept the show poster as each episode's
+    /// still: fetch the real stills once.
+    public func repairEpisodeStills() async {
+        guard !UserDefaults.standard.bool(forKey: "dl.stillsRepaired.v2"),
+              let client = Session.shared.client, !Connectivity.shared.isOffline else { return }
+        var fixed = 0, dropped = 0
+        for r in records.values where r.item.isEpisode && r.isComplete && belongs(r) {
+            let file = folderURL(r).appendingPathComponent("\(r.id).primary.jpg")
+            if let url = client.imageURL(itemId: r.id, type: .primary, tag: nil, width: 800),
+               let name = await saveImage(url, name: "\(r.id).primary.jpg", in: folderURL(r)) {
+                records[r.id]?.artwork["primary"] = name
+                fixed += 1
+            } else {
+                // No still of its own: drop the saved poster so the
+                // episode falls back to the show's backdrop, as online.
+                records[r.id]?.artwork["primary"] = nil
+                try? FileManager.default.removeItem(at: file)
+                dropped += 1
+            }
+            await ImageLoader.shared.forget(file)
+        }
+        save()
+        DebugLog.write("[Download] episode stills repaired=\(fixed) dropped=\(dropped)")
+        UserDefaults.standard.set(true, forKey: "dl.stillsRepaired.v2")
+        LibraryStore.shared.noteUserDataChanged()
+    }
+
+    /// Saves intro/credits timings for downloads made before they were kept
+    /// (and the player's latest copy), so skip buttons work offline.
+    public func backfillSegments() async {
+        guard let client = Session.shared.client, !Connectivity.shared.isOffline else { return }
+        let missing = records.values.filter { $0.segments == nil && $0.item.isEpisode && belongs($0) }.map(\.id)
+        for id in missing.prefix(200) {
+            guard let segs = try? await client.mediaSegments(id) else { continue }
+            records[id]?.segments = segs
+        }
+        if !missing.isEmpty { save() }
+    }
+
+    public func noteSegments(_ id: String, _ segs: [MediaSegment]) {
+        guard records[id] != nil, records[id]?.segments != segs else { return }
+        records[id]?.segments = segs
+        save()
+    }
+
     public func applyRules() async {
+        Task { await backfillSegments(); await repairEpisodeStills() }
         guard ProStore.shared.isPro, let client = Session.shared.client, !Connectivity.shared.isOffline else { return }
         if syncOnlyWhenCharging && (!PowerState.isCharging || Connectivity.shared.isExpensive) { return }
         for rule in rules.values {
@@ -784,6 +859,7 @@ public final class DownloadManager {
             startWatchdog()
             records[id]?.fileName = "\(id).\(ext)"
             records[id]?.bytesExpected = expected
+            records[id]?.isConverted = url != client.originalDownloadURL(itemId: id)
             records[id]?.state = .downloading
             task.resume()
             save()
@@ -806,7 +882,20 @@ public final class DownloadManager {
             maxWidth: r.quality.maxWidth, stereo: r.quality.stereo))
         req.maxStreamingBitrate = bitrate
         req.autoOpenLiveStream = false
-        let info = try await client.playbackInfo(r.item.id, req)
+        // A converted download carries one audio track: make it the
+        // preferred language when the title has it. (Originals keep all.)
+        let lang = PlaybackSettings.shared.preferredAudioLanguage
+        if !lang.isEmpty, let match = r.item.mediaSources?.first?.audioStreams.first(where: { Languages.same($0.language, lang) }) {
+            req.audioStreamIndex = match.index
+        }
+        var info = try await client.playbackInfo(r.item.id, req)
+        // Didn't know the tracks before asking: ask again for the preferred one.
+        if req.audioStreamIndex == nil, !lang.isEmpty, let first = info.mediaSources.first, first.supportsDirectPlay != true,
+           let match = first.audioStreams.first(where: { Languages.same($0.language, lang) }),
+           match.index != first.defaultAudioStreamIndex {
+            req.audioStreamIndex = match.index
+            info = try await client.playbackInfo(r.item.id, req)
+        }
         guard let source = info.mediaSources.first else { throw JellyfinError.message("No media found.") }
         records[r.id]?.item.mediaSources = [source]
 
@@ -836,10 +925,12 @@ public final class DownloadManager {
                                       isForced: s.isForced ?? false, fileName: name))
         }
         records[id]?.subtitles = subs
+        records[id]?.segments = (try? await client.mediaSegments(id)) ?? []
 
         var art: [String: String] = [:]
         for type in [ImageType.primary, .backdrop, .logo, .thumb] {
-            if let name = await saveImage(r.item.imageURL(type, width: type == .backdrop ? 1920 : 800), name: "\(id).\(type.rawValue).jpg", in: folderURL(r)) {
+            if let name = await saveImage(Self.artworkSource(r.item, type, client: client), name: "\(id).\(type.rawValue).jpg", in: folderURL(r)) {
+                if type == .primary { await ImageLoader.shared.forget(folderURL(r).appendingPathComponent(name)) }
                 art[type.rawValue] = name
             }
         }
@@ -863,7 +954,8 @@ public final class DownloadManager {
 
     private func saveImage(_ url: URL?, name: String, in dir: URL) async -> String? {
         guard let url, !url.isFileURL, let (data, resp) = try? await URLSession.shared.data(from: url),
-              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              (resp.mimeType ?? "image").hasPrefix("image") else { return nil }
         try? data.write(to: dir.appendingPathComponent(name))
         return name
     }
@@ -961,10 +1053,15 @@ public final class DownloadManager {
 
     fileprivate func progress(id: String, written: Int64, expected: Int64) {
         guard records[id] != nil else { return }
-        let total = expected > 0 ? expected : records[id]!.bytesExpected
+        // Converted downloads: the server reports the original's size, not
+        // the smaller file being made, so keep the estimate for the chosen
+        // quality (raised if the real file turns out bigger).
+        let converted = records[id]!.isConverted ?? (records[id]!.quality != .original)
+        var total = expected > 0 && !converted ? expected : records[id]!.bytesExpected
+        if converted && written > total { total = Int64(Double(written) * 1.05) }
         records[id]?.waitingForNetwork = false
         records[id]?.bytesWritten = written
-        if expected > 0 { records[id]?.bytesExpected = expected }
+        records[id]?.bytesExpected = total
         records[id]?.progress = total > 0 ? min(Double(written) / Double(total), 0.99) : 0
     }
 
@@ -1070,6 +1167,13 @@ public actor OfflineProgressQueue {
 
     init() {
         pending = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: url))) ?? [:]
+    }
+
+    /// A newer choice (marked watched/unwatched) replaces anything saved
+    /// offline, so a later sync can't undo it.
+    public func forget(_ itemId: String) {
+        guard pending.removeValue(forKey: itemId) != nil else { return }
+        persist()
     }
 
     public func record(itemId: String, position: TimeInterval, played: Bool) {

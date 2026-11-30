@@ -55,6 +55,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor private static var watchingVolumes = false
+    @MainActor private static var statsTimer: Timer?
 
     func applicationDidResignActive(_ notification: Notification) {
         Task { @MainActor in ParentalControls.shared.lock() }
@@ -63,6 +64,12 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         Task { @MainActor in
             DownloadManager.shared.refreshFolders()
+            Task { await WatchStats.shared.refreshIfNeeded() }
+            if Self.statsTimer == nil {
+                Self.statsTimer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { _ in
+                    Task { @MainActor in await WatchStats.shared.refreshIfNeeded() }
+                }
+            }
             if !Self.watchingVolumes {
                 Self.watchingVolumes = true
                 let nc = NSWorkspace.shared.notificationCenter
@@ -177,6 +184,14 @@ extension View {
                     .init(color: Color.cineraBase.opacity(0.22), location: 0.7),
                     .init(color: Color.cineraBase.opacity(0), location: 1),
                 ], startPoint: .top, endPoint: .bottom)
+                .overlay {
+                    // Stronger into the top corners, so the picture melts
+                    // into the window edge and sidebar instead of a hard corner.
+                    // Just the top-left corner, where the picture meets the
+                    // sidebar and window edge.
+                    RadialGradient(colors: [Color.cineraBase.opacity(0.95), Color.cineraBase.opacity(0.5), Color.cineraBase.opacity(0)],
+                                   center: .topLeading, startRadius: 0, endRadius: 110)
+                }
                 .frame(height: 150)
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
@@ -193,7 +208,7 @@ private struct HoverLift: ViewModifier {
     @State private var hovering = false
     func body(content: Content) -> some View {
         content
-            .scaleEffect(hovering ? scale : 1)
+            .scaleEffect(hovering && !DisplayPreferences.shared.motionReduced ? scale : 1)
             .shadow(color: .black.opacity(hovering ? 0.45 : 0), radius: hovering ? 16 : 0, y: hovering ? 8 : 0)
             .animation(.spring(duration: 0.3, bounce: 0.25), value: hovering)
             .onHover { hovering = $0 }

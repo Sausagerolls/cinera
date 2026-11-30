@@ -53,6 +53,7 @@ struct SeriesDetailView: View {
         .onChange(of: selectedSeason) { _, _ in Task { await loadEpisodes() } }
         .onChange(of: presenter.request == nil) { _, closed in if closed { Task { await refreshProgress() } } }
         .onChange(of: LibraryStore.shared.userDataRevision) { _, _ in Task { await refreshProgress() } }
+        .onChange(of: DownloadManager.shared.records.count) { _, _ in if offline { loadOffline() } }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { if ProStore.shared.isPro { showPreset = true } else { showPaywall = true } } label: {

@@ -42,6 +42,7 @@ struct CineraApp: App {
             if phase == .active {
                 ShareClient.shared.start()
                 LibraryStore.shared.refreshIfStale()
+                Task { await WatchStats.shared.refreshIfNeeded() }
                 Connectivity.shared.recheck()
                 Task {
                     await OfflineProgressQueue.shared.flush()
@@ -77,6 +78,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             Self.scheduleSmartSync()
             let work = Task { @MainActor in
                 await DownloadManager.shared.applyRules()
+                await WatchStats.shared.refreshIfNeeded(maxAge: 6 * 3600)
                 task.setTaskCompleted(success: true)
             }
             task.expirationHandler = { work.cancel() }

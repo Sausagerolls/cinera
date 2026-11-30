@@ -54,7 +54,11 @@ struct MainTabView: View {
     private var connectivity: Connectivity { Connectivity.shared }
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: Binding(get: { tab }, set: { new in
+            // Home always opens at the top, even if a title was opened from it.
+            if new == .home { homePath = NavigationPath() }
+            tab = new
+        })) {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) {
                 TabStack(path: $homePath) { HomeView() }
             }

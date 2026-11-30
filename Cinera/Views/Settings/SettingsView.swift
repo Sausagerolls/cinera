@@ -116,9 +116,10 @@ struct SettingsView: View {
                 NavigationLink { AppearanceSettingsView() } label: {
                     SettingsRow(icon: "paintpalette", tint: .pink, title: "Appearance")
                 }
+                NavigationLink { AccessibilitySettingsView() } label: {
+                    SettingsRow(icon: "accessibility", tint: .blue, title: "Accessibility")
+                }
             }
-
-            ParentalControlsSettings()
 
             Section("More") {
                 NavigationLink { StatsView() } label: {
@@ -127,16 +128,8 @@ struct SettingsView: View {
                 NavigationLink { QuickConnectApproveView() } label: {
                     SettingsRow(icon: "qrcode", tint: .teal, title: "Approve a Quick Connect Code")
                 }
-                ShareLink(item: DebugLog.exportURL()) {
-                    SettingsRow(icon: "ladybug", tint: .gray, title: "Export Debug Log")
-                }
-                .buttonStyle(.plain)
-                Link(destination: ProblemReport.url) {
-                    SettingsRow(icon: "exclamationmark.bubble", tint: .red, title: "Report a Problem")
-                }
-                .buttonStyle(.plain)
-                Toggle(isOn: Binding(get: { SpotlightIndex.isEnabled }, set: { SpotlightIndex.isEnabled = $0 })) {
-                    SettingsRow(icon: "magnifyingglass", tint: .gray, title: "Show in Spotlight Search")
+                NavigationLink { AdvancedSettingsView() } label: {
+                    SettingsRow(icon: "wrench.and.screwdriver", tint: .gray, title: "Advanced")
                 }
             }
 
@@ -369,10 +362,21 @@ struct DownloadSettingsView: View {
                     .swipeActions { Button("Stop", role: .destructive) { dl.removeRule(seriesId: rule.seriesId) } }
                 }
             }
-            Section("Storage") {
+            Section {
                 StorageSummary()
+                Picker("Maximum Space", selection: $dl.storageLimitGB) {
+                    ForEach(DownloadManager.storageLimitChoices, id: \.self) { Text(DownloadManager.storageLimitLabel($0)).tag($0) }
+                }
                 Button("Remove Watched Downloads") { dl.deleteWatched() }
                 Button("Remove All Downloads", role: .destructive) { dl.deleteAll() }
+            } header: { Text("Storage") } footer: {
+                let held = dl.heldForSpace.count
+                if held > 0 {
+                    Text("\(held) download\(held == 1 ? " is" : "s are") waiting: the space limit is reached. Delete downloads or raise the limit.")
+                        .foregroundStyle(.orange)
+                } else {
+                    Text("Downloads that would go over the maximum space wait until there's room.")
+                }
             }
         }
         .scrollContentBackground(.hidden)
@@ -419,6 +423,20 @@ struct AppearanceSettingsView: View {
         let theme = Theme.shared
         Form {
             Section {
+                Picker("Appearance", selection: Binding(get: { theme.appearance }, set: { theme.appearance = $0 })) {
+                    ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Toggle(isOn: Binding(get: { PlayerPreferences.shared.trueBlack && ProStore.shared.isPro },
+                                     set: { v in if ProStore.shared.isPro { PlayerPreferences.shared.trueBlack = v } else { showPaywall = true } })) {
+                    HStack { Text("True Black Background"); if !ProStore.shared.isPro { ProBadge() } }
+                }
+                .disabled(theme.appearance != .dark)
+            } footer: {
+                Text(theme.appearance == .dark ? "True black: pure black behind everything, great on OLED screens. The player always stays dark."
+                                                : "True black is available in Dark appearance. The player always stays dark.")
+            }
+            Section {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 64))], spacing: 18) {
                     ForEach(AccentChoice.allCases) { c in
                         Button {
@@ -451,30 +469,11 @@ struct AppearanceSettingsView: View {
                 }
             }
 
-            Section {
-                Toggle(isOn: Binding(get: { PlayerPreferences.shared.trueBlack && ProStore.shared.isPro },
-                                     set: { v in if ProStore.shared.isPro { PlayerPreferences.shared.trueBlack = v } else { showPaywall = true } })) {
-                    HStack { Text("True Black Background"); if !ProStore.shared.isPro { ProBadge() } }
-                }
-            } footer: { Text("Pure black behind everything. Looks great and saves power on OLED screens.") }
 
             Section {
                 AppIconPicker(showPaywall: $showPaywall)
             } header: {
                 HStack { Text("App Icon"); if !ProStore.shared.isPro { ProBadge() } }
-            }
-            Section {
-                Picker("Appearance", selection: Binding(get: { Theme.shared.appearance }, set: { Theme.shared.appearance = $0 })) {
-                    ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            } footer: { Text("Films and the player always stay dark.") }
-            Section {
-                Picker("Colour Vision", selection: Binding(get: { Theme.shared.colorVision }, set: { Theme.shared.colorVision = $0 })) {
-                    ForEach(ColorVision.allCases) { Text($0.label).tag($0) }
-                }
-            } header: { Text("Accessibility") } footer: {
-                Text("Uses colours that stay easy to tell apart for progress bars, selections and buttons. Replaces the accent colour while on.")
             }
         }
         .scrollContentBackground(.hidden)
@@ -595,3 +594,51 @@ struct QuickConnectApproveView: View {
     }
 }
 
+
+struct AccessibilitySettingsView: View {
+    var body: some View {
+        @Bindable var d = DisplayPreferences.shared
+        Form {
+            Section {
+                Picker("Colour Vision", selection: Binding(get: { Theme.shared.colorVision }, set: { Theme.shared.colorVision = $0 })) {
+                    ForEach(ColorVision.allCases) { Text($0.label).tag($0) }
+                }
+            } header: { Text("Colour") } footer: {
+                Text("Uses colours that stay easy to tell apart for progress bars, selections and buttons. Replaces the accent colour while on.")
+            }
+            Section {
+                Toggle("Increase Contrast", isOn: $d.increaseContrast)
+                Toggle("Reduce Motion", isOn: $d.reduceMotion)
+            } header: { Text("Display") } footer: {
+                Text("Increase Contrast darkens the shading behind text on artwork and strengthens outlines. Reduce Motion stops the home banner moving on by itself and turns off press effects; it's also on when the system's Reduce Motion is. Text size follows the system's Larger Text setting.")
+            }
+            Section {
+                Toggle("Prefer SDH Subtitles", isOn: $d.preferSDH)
+                Toggle("Prefer Audio Description", isOn: $d.preferAudioDescription)
+            } header: { Text("Subtitles & Audio") } footer: {
+                Text("SDH subtitles include sound descriptions for the deaf and hard of hearing. When a title has these tracks, they're chosen automatically.")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(CineraBackground())
+        .navigationTitle("Accessibility")
+    }
+}
+
+struct AdvancedSettingsView: View {
+    var body: some View {
+        Form {
+            ParentalControlsSettings()
+            Section("Privacy") {
+                Toggle("Show in Spotlight Search", isOn: Binding(get: { SpotlightIndex.isEnabled }, set: { SpotlightIndex.isEnabled = $0 }))
+            }
+            Section("Troubleshooting") {
+                Link(destination: ProblemReport.url) { Label("Report a Problem", systemImage: "exclamationmark.bubble") }
+                ShareLink(item: DebugLog.exportURL()) { Label("Export Debug Log", systemImage: "ladybug") }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(CineraBackground())
+        .navigationTitle("Advanced")
+    }
+}

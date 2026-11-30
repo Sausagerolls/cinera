@@ -26,20 +26,67 @@ public final class WatchStats {
     /// nil = all time.
     public var year: Int? { didSet { if oldValue != year { Task { await load() } } } }
     @ObservationIgnored private var cache: [BaseItem] = []
+    /// When the history was last fetched from the server.
+    public private(set) var lastUpdated: Date?
+    /// Showing the saved copy (offline, or the server didn't answer).
+    public private(set) var isCached = false
+
+    private struct Saved: Codable { var items: [BaseItem]; var updated: Date; var serverId: String? }
+    private static var fileURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("watch-stats.json")
+    }
 
     private init() {}
 
+    @ObservationIgnored private var stale = false
+    /// Something was watched or marked: refresh at the next chance.
+    public func markStale() { stale = true }
+
+    /// Keeps the stats current without opening them: refreshes when they
+    /// are out of date (or something was watched) and the server is there.
+    public func refreshIfNeeded(maxAge: TimeInterval = 30 * 60) async {
+        guard ProStore.shared.isPro, Session.shared.client != nil, !Connectivity.shared.isOffline else { return }
+        if cache.isEmpty { loadSaved() }
+        let old = lastUpdated.map { Date().timeIntervalSince($0) > maxAge } ?? true
+        guard stale || old else { return }
+        stale = false
+        await load(force: true)
+    }
+
+    private func loadSaved() {
+        guard let d = try? Data(contentsOf: Self.fileURL),
+              let s = try? JellyfinCoding.decoder.decode(Saved.self, from: d),
+              s.serverId == nil || s.serverId == Session.shared.serverId else { return }
+        cache = s.items
+        lastUpdated = s.updated
+    }
+
+    private func persist() {
+        let s = Saved(items: cache, updated: lastUpdated ?? Date(), serverId: Session.shared.serverId)
+        if let d = try? JellyfinCoding.encoder.encode(s) { try? d.write(to: Self.fileURL, options: .atomic) }
+    }
+
     public func load(force: Bool = false) async {
-        guard let client = Session.shared.client else { return }
         loading = true
         defer { loading = false }
-        if cache.isEmpty || force {
+        if cache.isEmpty { loadSaved() }
+        if let client = Session.shared.client, !Connectivity.shared.isOffline, cache.isEmpty || force || isCached || lastUpdated == nil {
             var q = JellyfinClient.ItemQuery(types: [.movie, .episode])
             q.filter = .watched
             q.sort = .lastPlayed
             q.ascending = false
             q.fields = "Genres,RunTimeTicks,SeriesName"
-            cache = (try? await client.items(q).items) ?? []
+            if let fresh = try? await client.items(q).items {
+                cache = fresh
+                lastUpdated = Date()
+                isCached = false
+                persist()
+            } else {
+                isCached = lastUpdated != nil
+            }
+        } else {
+            isCached = lastUpdated != nil
         }
         summary = Self.compute(cache, year: year)
     }

@@ -274,7 +274,7 @@ struct MacHero: View {
         .frame(height: 560)
         .onHover { hovering = $0 }
         .onReceive(timer) { _ in
-            guard !hovering else { return }
+            guard !hovering, !DisplayPreferences.shared.motionReduced else { return }
             withAnimation(.easeInOut(duration: 0.8)) { index = (index + 1) % items.count }
         }
     }

@@ -14,6 +14,7 @@ struct MacSettingsView: View {
         TabView {
             Tab("General", systemImage: "gearshape") { GeneralPane() }
             Tab("Appearance", systemImage: "paintpalette") { AppearancePane() }
+            Tab("Accessibility", systemImage: "accessibility") { AccessibilityPane() }
             Tab("Playback", systemImage: "play.rectangle") { PlaybackPane() }
             Tab("Subtitles", systemImage: "captions.bubble") { SubtitlesPane() }
             Tab("Downloads", systemImage: "arrow.down.circle") { DownloadsPane() }
@@ -74,18 +75,10 @@ private struct GeneralPane: View {
                     .onChange(of: cloudSync) { _, on in if !on { s.forgetCloudServer() } }
                 Toggle("Sync settings and home layout", isOn: $cloudSettings)
             }
-            ParentalControlsSettings()
             Section("Privacy") {
                 Toggle("Show films and shows in Spotlight", isOn: Binding(get: { SpotlightIndex.isEnabled }, set: { SpotlightIndex.isEnabled = $0 }))
             }
-            Section {
-                LabeledContent("Version", value: AppIdentity.displayVersion)
-                HStack {
-                    Link("Report a Problem…", destination: ProblemReport.url)
-                    Spacer()
-                    Button("Export Debug Log…") { NSWorkspace.shared.activateFileViewerSelecting([DebugLog.exportURL()]) }
-                }
-            }
+            Section { LabeledContent("Version", value: AppIdentity.displayVersion) }
             Section("More from Giant Mushroom") { BoleraPromoRow() }
         }
         .formStyle(.grouped)
@@ -104,10 +97,18 @@ private struct AppearancePane: View {
         let theme = Theme.shared
         Form {
             Section {
+                Picker("Appearance", selection: Binding(get: { theme.appearance }, set: { theme.appearance = $0 })) {
+                    ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
                 Toggle(isOn: Binding(get: { PlayerPreferences.shared.trueBlack && ProStore.shared.isPro },
                                      set: { v in if ProStore.shared.isPro { PlayerPreferences.shared.trueBlack = v } else { paywall = true } })) {
                     HStack { Text("True black background"); if !ProStore.shared.isPro { ProBadge() } }
                 }
+                .disabled(theme.appearance != .dark)
+            } footer: {
+                Text(theme.appearance == .dark ? "The player always stays dark." : "True black is available in Dark appearance. The player always stays dark.")
+                    .foregroundStyle(.secondary)
             }
             Section("Accent Colour") {
                 HStack(spacing: 12) {
@@ -153,23 +154,41 @@ private struct AppearancePane: View {
             } footer: {
                 Text("Changes the Dock icon while Cinera is open.").foregroundStyle(.secondary)
             }
-            Section {
-                Picker("Appearance", selection: Binding(get: { theme.appearance }, set: { theme.appearance = $0 })) {
-                    ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            } footer: { Text("The player always stays dark.").foregroundStyle(.secondary) }
+        }
+        .formStyle(.grouped)
+        .sheet(isPresented: $paywall) { MacPaywall() }
+    }
+}
+
+private struct AccessibilityPane: View {
+    var body: some View {
+        let theme = Theme.shared
+        @Bindable var d = DisplayPreferences.shared
+        Form {
             Section {
                 Picker("Colour vision", selection: Binding(get: { theme.colorVision }, set: { theme.colorVision = $0 })) {
                     ForEach(ColorVision.allCases) { Text($0.label).tag($0) }
                 }
-            } header: { Text("Accessibility") } footer: {
+            } header: { Text("Colour") } footer: {
                 Text("Uses colours that stay easy to tell apart for progress bars, selections and buttons. Replaces the accent colour while on.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Increase contrast", isOn: $d.increaseContrast)
+                Toggle("Reduce motion", isOn: $d.reduceMotion)
+            } header: { Text("Display") } footer: {
+                Text("Increase contrast darkens the shading behind text on artwork and strengthens outlines. Reduce motion stops the home banner moving on by itself and turns off zoom effects; it's also on when macOS's own Reduce Motion is.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Prefer subtitles for the deaf and hard of hearing (SDH)", isOn: $d.preferSDH)
+                Toggle("Prefer audio description", isOn: $d.preferAudioDescription)
+            } header: { Text("Subtitles & Audio") } footer: {
+                Text("When a title has them, these tracks are chosen automatically. Subtitle size and style are in the Subtitles tab.")
                     .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-        .sheet(isPresented: $paywall) { MacPaywall() }
     }
 }
 
@@ -290,44 +309,7 @@ private struct DownloadsPane: View {
             Picker("Simultaneous downloads", selection: $dl.maxConcurrent) {
                 ForEach(1...6, id: \.self) { Text("\($0)").tag($0) }
             }
-            Picker("Maximum space for downloads", selection: $dl.storageLimitGB) {
-                ForEach(DownloadManager.storageLimitChoices, id: \.self) { Text(DownloadManager.storageLimitLabel($0)).tag($0) }
-            }
-            if !dl.heldForSpace.isEmpty {
-                Label("\(dl.heldForSpace.count) download\(dl.heldForSpace.count == 1 ? " is" : "s are") waiting: the space limit is reached. Delete downloads or raise the limit.",
-                      systemImage: "externaldrive.badge.exclamationmark")
-                    .font(.caption).foregroundStyle(.orange)
-            }
             Toggle("Download on metered networks", isOn: $dl.allowCellular)
-            Section {
-                let server = ShareServer.shared
-                Toggle("Share downloads with iPhone and iPad", isOn: Binding(get: { server.enabled }, set: { server.enabled = $0 }))
-                    .disabled(!ProStore.shared.isPro)
-                if ProStore.shared.isPro && server.enabled {
-                    LabeledContent("Status") {
-                        if let e = server.lastError { Text(e).foregroundStyle(.orange) }
-                        else if server.isRunning {
-                            Text(server.recentClients > 0 ? "Sharing with \(server.recentClients) device\(server.recentClients == 1 ? "" : "s")" : "Sharing on your network")
-                                .foregroundStyle(.green)
-                        } else { Text("Starting…").foregroundStyle(.secondary) }
-                    }
-                    LabeledContent("Titles shared", value: "\(DownloadManager.shared.shareSnapshot().titles.count)")
-                    LabeledContent("Pairing code") {
-                        HStack {
-                            Text(MediaShare.formatted(pairingCode)).font(.system(.body, design: .monospaced).weight(.semibold))
-                                .textSelection(.enabled)
-                            Button("New Code") { pairingCode = MediaShare.newPairingCode() }
-                                .help("Devices using the old code will need the new one")
-                        }
-                    }
-                    Button("Reset iCloud Pairing…") { MediaShare.resetKey(); ShareServer.shared.refresh() }
-                }
-            } header: {
-                HStack { Text("iPhone & iPad Sharing"); if !ProStore.shared.isPro { ProBadge() } }
-            } footer: {
-                Text("Your iPhone and iPad can play anything downloaded here when they're on the same network — no Jellyfin server needed, even in Offline Mode. Devices signed in to your Apple Account pair automatically through iCloud. For family members' devices on their own Apple Accounts, enter the pairing code on their iPhone or iPad under Downloads › Your Mac.")
-                    .foregroundStyle(.secondary)
-            }
             Section("Smart Sync") {
                 Toggle("Only while plugged in and not on a metered network", isOn: $dl.syncOnlyWhenCharging)
                     .disabled(!ProStore.shared.isPro)
@@ -357,11 +339,48 @@ private struct DownloadsPane: View {
             Section("Storage") {
                 LabeledContent("Used by Cinera", value: dl.totalBytes.byteString)
                 LabeledContent("Available", value: DownloadManager.availableBytes?.byteString ?? "—")
+                Picker("Maximum space for downloads", selection: $dl.storageLimitGB) {
+                    ForEach(DownloadManager.storageLimitChoices, id: \.self) { Text(DownloadManager.storageLimitLabel($0)).tag($0) }
+                }
+                if !dl.heldForSpace.isEmpty {
+                    Label("\(dl.heldForSpace.count) download\(dl.heldForSpace.count == 1 ? " is" : "s are") waiting: the space limit is reached. Delete downloads or raise the limit.",
+                          systemImage: "externaldrive.badge.exclamationmark")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 HStack {
                     Button("Show in Finder") { NSWorkspace.shared.open(DownloadManager.shared.url(ofFolder: DownloadManager.shared.defaultFolderId ?? DownloadFolder.appId) ?? DownloadManager.appDirectory) }
                     Button("Remove Watched") { dl.deleteWatched() }
                     Button("Remove All", role: .destructive) { dl.deleteAll() }
                 }
+            }
+            Section {
+                let server = ShareServer.shared
+                Toggle("Share downloads with iPhone and iPad", isOn: Binding(get: { server.enabled }, set: { server.enabled = $0 }))
+                    .disabled(!ProStore.shared.isPro)
+                if ProStore.shared.isPro && server.enabled {
+                    LabeledContent("Status") {
+                        if let e = server.lastError { Text(e).foregroundStyle(.orange) }
+                        else if server.isRunning {
+                            Text(server.recentClients > 0 ? "Sharing with \(server.recentClients) device\(server.recentClients == 1 ? "" : "s")" : "Sharing on your network")
+                                .foregroundStyle(.green)
+                        } else { Text("Starting…").foregroundStyle(.secondary) }
+                    }
+                    LabeledContent("Titles shared", value: "\(DownloadManager.shared.shareSnapshot().titles.count)")
+                    LabeledContent("Pairing code") {
+                        HStack {
+                            Text(MediaShare.formatted(pairingCode)).font(.system(.body, design: .monospaced).weight(.semibold))
+                                .textSelection(.enabled)
+                            Button("New Code") { pairingCode = MediaShare.newPairingCode() }
+                                .help("Devices using the old code will need the new one")
+                        }
+                    }
+                    Button("Reset iCloud Pairing…") { MediaShare.resetKey(); ShareServer.shared.refresh() }
+                }
+            } header: {
+                HStack { Text("iPhone & iPad Sharing"); if !ProStore.shared.isPro { ProBadge() } }
+            } footer: {
+                Text("Your iPhone and iPad can play anything downloaded here when they're on the same network — no Jellyfin server needed, even in Offline Mode. Devices signed in to your Apple Account pair automatically through iCloud. For family members' devices on their own Apple Accounts, enter the pairing code on their iPhone or iPad under Downloads › Your Mac.")
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -392,7 +411,9 @@ private struct AdvancedPane: View {
             } header: { Text("Quick Connect") } footer: {
                 Text("Sign in a TV or other device by entering its Quick Connect code here.").foregroundStyle(.secondary)
             }
+            ParentalControlsSettings()
             Section("Troubleshooting") {
+                Link("Report a Problem…", destination: ProblemReport.url)
                 HStack {
                     ShareLink("Export Debug Log…", item: DebugLog.exportURL())
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([DebugLog.exportURL()]) }

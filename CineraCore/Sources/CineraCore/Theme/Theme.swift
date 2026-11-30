@@ -134,7 +134,11 @@ public extension Color {
     /// mode, warm off-white in light mode.
     static let cineraBase = Color.adaptive(light: (0.955, 0.948, 0.935, 1), dark: (0.045, 0.043, 0.05, 1))
     static let cineraSurface = Color.adaptive(light: (0, 0, 0, 0.05), dark: (1, 1, 1, 0.06))
-    static let cineraStroke = Color.adaptive(light: (0, 0, 0, 0.08), dark: (1, 1, 1, 0.08))
+    @MainActor static var cineraStroke: Color {
+        DisplayPreferences.shared.increaseContrast
+            ? Color.adaptive(light: (0, 0, 0, 0.3), dark: (1, 1, 1, 0.3))
+            : Color.adaptive(light: (0, 0, 0, 0.08), dark: (1, 1, 1, 0.08))
+    }
     /// Side panels and sheets.
     static let cineraPanel = Color.adaptive(light: (0.985, 0.98, 0.97, 1), dark: (0.11, 0.11, 0.11, 1))
     /// Always dark: the shade behind text laid over artwork (hero banners),

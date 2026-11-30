@@ -1,5 +1,10 @@
 import SwiftUI
 import Observation
+#if canImport(UIKit)
+import UIKit
+#else
+import AppKit
+#endif
 
 /// Viewing preferences that change how titles are shown.
 @MainActor
@@ -10,6 +15,33 @@ public final class DisplayPreferences {
     /// Blur the thumbnail and synopsis of episodes not watched yet.
     public var hideSpoilers: Bool = UserDefaults.standard.bool(forKey: "display.hideSpoilers") {
         didSet { UserDefaults.standard.set(hideSpoilers, forKey: "display.hideSpoilers") }
+    }
+
+    // Accessibility
+    /// Fewer moving parts: no auto-advancing banners, zooms or bounces.
+    public var reduceMotion: Bool = UserDefaults.standard.bool(forKey: "a11y.reduceMotion") {
+        didSet { UserDefaults.standard.set(reduceMotion, forKey: "a11y.reduceMotion") }
+    }
+    /// Stronger shading behind text on artwork, and firmer outlines.
+    public var increaseContrast: Bool = UserDefaults.standard.bool(forKey: "a11y.contrast") {
+        didSet { UserDefaults.standard.set(increaseContrast, forKey: "a11y.contrast") }
+    }
+    /// Pick subtitles for the deaf and hard of hearing (SDH/CC) when there's a choice.
+    public var preferSDH: Bool = UserDefaults.standard.bool(forKey: "a11y.sdh") {
+        didSet { UserDefaults.standard.set(preferSDH, forKey: "a11y.sdh") }
+    }
+    /// Pick an audio description track when the title has one.
+    public var preferAudioDescription: Bool = UserDefaults.standard.bool(forKey: "a11y.ad") {
+        didSet { UserDefaults.standard.set(preferAudioDescription, forKey: "a11y.ad") }
+    }
+
+    /// The app's own switch or the system's.
+    public var motionReduced: Bool {
+        #if canImport(UIKit)
+        return reduceMotion || UIAccessibility.isReduceMotionEnabled
+        #else
+        return reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #endif
     }
 
     private init() {}

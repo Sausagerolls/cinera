@@ -268,6 +268,7 @@ struct HeroCarousel: View {
             .padding(.bottom, 6)
         }
         .onReceive(timer) { _ in
+            guard !DisplayPreferences.shared.motionReduced else { return }
             withAnimation(.easeInOut(duration: 0.6)) { index = (index + 1) % max(items.count, 1) }
         }
     }

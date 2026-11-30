@@ -14,6 +14,7 @@ struct PlayerScreen: View {
     @State private var pip: PiPState
     @State private var showInfo = false
     @State private var showTools = false
+    @State private var showQueue = false
     @State private var leavingForPiP = false
     @State private var closing = false
     private let resuming: Bool
@@ -65,7 +66,7 @@ struct PlayerScreen: View {
             }
 
             if controlsVisible {
-                PlayerControls(controller: controller, pip: pip, showInfo: $showInfo, showTools: $showTools,
+                PlayerControls(controller: controller, pip: pip, showInfo: $showInfo, showTools: $showTools, showQueue: $showQueue,
                                close: close, interacted: scheduleHide)
                     .transition(.opacity)
             }
@@ -102,6 +103,7 @@ struct PlayerScreen: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showInfo) { PlaybackInfoSheet(controller: controller).presentationDetents([.medium]) }
         .sheet(isPresented: $showTools) { PlayerToolsSheet(controller: controller).presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $showQueue) { UpNextQueueSheet(controller: controller).presentationDetents([.medium, .large]) }
         .onAppear {
             AppDelegate.setOrientation(.landscape)
             UIApplication.shared.isIdleTimerDisabled = true

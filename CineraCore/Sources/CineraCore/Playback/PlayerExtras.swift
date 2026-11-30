@@ -149,7 +149,7 @@ public final class PlayerPreferences {
     }
     /// Audio and picture tools are processed by mpv, so they switch playback to it.
     public var needsMPV: Bool { audioToolsOn || pictureToolsOn }
-    public var isTrueBlack: Bool { pro && trueBlack }
+    public var isTrueBlack: Bool { pro && trueBlack && Theme.shared.appearance == .dark }
 
     public func resetPicture() {
         brightness = 0; contrast = 0; saturation = 0; gamma = 0; deband = false; highQualityScaling = false

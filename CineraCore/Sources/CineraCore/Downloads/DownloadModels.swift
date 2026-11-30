@@ -55,8 +55,11 @@ public enum DownloadQuality: Int, CaseIterable, Identifiable, Codable, Sendable 
             if let br = item.mediaSources?.first?.bitrate { return Int64(Double(br) / 8 * seconds) }
             return Int64(Double(15_000_000) / 8 * seconds)
         }
-        // The bitrate covers video and audio together.
-        return Int64(Double(rawValue) / 8 * seconds)
+        // The bitrate covers video and audio together; a source that's
+        // already smaller than the cap stays about its own size.
+        var bitrate = Double(rawValue)
+        if let src = item.mediaSources?.first?.bitrate, src > 0 { bitrate = min(bitrate, Double(src)) }
+        return Int64(bitrate / 8 * seconds)
     }
 }
 
@@ -105,6 +108,11 @@ public struct DownloadRecord: Codable, Sendable, Identifiable {
     /// Which download folder holds this title's files: a `DownloadFolder`
     /// id, `DownloadFolder.appId` for inside Cinera, nil for older records.
     public var folderId: String? = nil
+    /// Intro, credits and recap timings, for skip buttons offline.
+    public var segments: [MediaSegment]? = nil
+    /// Converted by the server while downloading (its reported size is
+    /// the original file's, so it's ignored).
+    public var isConverted: Bool? = nil
 
     public var seriesId: String? { item.seriesId }
     public var isComplete: Bool { state == .completed }

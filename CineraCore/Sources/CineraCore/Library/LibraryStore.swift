@@ -125,6 +125,27 @@ public final class LibraryStore {
     }
 
     /// Fills the user's custom rows (Pro).
+    /// One entry per show in Continue Watching: the earliest episode started
+    /// (lowest season, then episode), in the place of the show's most
+    /// recent entry. Films are untouched.
+    static func earliestPerShow(_ items: [BaseItem]) -> [BaseItem] {
+        var earliest: [String: BaseItem] = [:]
+        for i in items where i.isEpisode {
+            guard let sid = i.seriesId else { continue }
+            if let e = earliest[sid] {
+                let a = (i.parentIndexNumber ?? 0, i.indexNumber ?? 0), b = (e.parentIndexNumber ?? 0, e.indexNumber ?? 0)
+                if a < b { earliest[sid] = i }
+            } else { earliest[sid] = i }
+        }
+        var seen: Set<String> = []
+        return items.compactMap { i in
+            guard i.isEpisode, let sid = i.seriesId else { return i }
+            guard !seen.contains(sid) else { return nil }
+            seen.insert(sid)
+            return earliest[sid]
+        }
+    }
+
     public func loadCustomRows() async {
         guard ProStore.shared.isPro, let client = Session.shared.client else { customRows = [:]; return }
         var out: [String: [BaseItem]] = [:]
@@ -174,7 +195,7 @@ public final class LibraryStore {
         async let picks = unwatched(client, libs: movieLibs)
 
         let (r, n, m, e, f, p) = await (resume, next, movies, episodes, favs, picks)
-        continueWatching = r
+        continueWatching = Self.earliestPerShow(r)
         nextUp = n
         latestMovies = m.sorted { ($0.dateCreated ?? .distantPast) > ($1.dateCreated ?? .distantPast) }
         latestEpisodes = e.sorted { ($0.dateCreated ?? .distantPast) > ($1.dateCreated ?? .distantPast) }
@@ -259,11 +280,40 @@ public final class LibraryStore {
         guard let client = Session.shared.client else { return false }
         do {
             try await client.setPlayed(item.id, played)
-            DownloadManager.shared.notePosition(item.id, position: 0, played: played)
+            await OfflineProgressQueue.shared.forget(item.id)
+            DownloadManager.shared.setWatched(item.id, played)
+            WatchStats.shared.markStale()
+            applyPlayedLocally(item.id, played)
             userDataRevision += 1
             invalidateHome()
             return true
         } catch { return false }
+    }
+
+    /// Shows a watched/unwatched change on Home straight away (the server's
+    /// lists follow a moment later): ticks it, and takes a watched title out
+    /// of Continue Watching and Next Up.
+    private func applyPlayedLocally(_ id: String, _ played: Bool) {
+        func update(_ list: [BaseItem]) -> [BaseItem] {
+            list.map { i in
+                guard i.id == id else { return i }
+                var c = i
+                var ud = c.userData ?? UserItemData()
+                ud.played = played
+                if played { ud.playbackPositionTicks = 0; ud.playedPercentage = nil }
+                c.userData = ud
+                return c
+            }
+        }
+        continueWatching = played ? continueWatching.filter { $0.id != id } : update(continueWatching)
+        nextUp = played ? nextUp.filter { $0.id != id } : update(nextUp)
+        featured = update(featured)
+        latestMovies = update(latestMovies)
+        latestEpisodes = update(latestEpisodes)
+        favourites = update(favourites)
+        unwatchedPicks = played ? unwatchedPicks.filter { $0.id != id } : update(unwatchedPicks)
+        latestByLibrary = latestByLibrary.mapValues(update)
+        customRows = customRows.mapValues(update)
     }
 
     public func reset() {
@@ -350,7 +400,7 @@ public final class LibraryBrowser {
 
     public func loadMoreIfNeeded(current item: BaseItem) {
         guard !isLoading, items.count < total,
-              let i = items.firstIndex(of: item), i >= items.count - 30 else { return }
+              let i = items.firstIndex(where: { $0.id == item.id }), i >= items.count - 30 else { return }
         Task { await loadMore() }
     }
 

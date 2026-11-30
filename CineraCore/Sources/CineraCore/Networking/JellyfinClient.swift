@@ -97,6 +97,9 @@ public struct JellyfinClient: Sendable {
         cfg.timeoutIntervalForRequest = 20
         cfg.waitsForConnectivity = false
         cfg.httpMaximumConnectionsPerHost = 6
+        // Library data changes constantly: never answer from a cache.
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.urlCache = nil
         return URLSession(configuration: cfg)
     }()
 

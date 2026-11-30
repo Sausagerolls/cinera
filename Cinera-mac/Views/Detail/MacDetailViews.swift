@@ -449,6 +449,7 @@ struct MacSeriesDetail: View {
         .task(id: series.id) { await load() }
         .onChange(of: season) { _, _ in Task { await loadEpisodes() } }
         .onChange(of: LibraryStore.shared.userDataRevision) { _, _ in Task { await loadEpisodes() } }
+        .onChange(of: DownloadManager.shared.records.count) { _, _ in if offline { Task { await loadEpisodes() } } }
         .sheet(item: $sync) { seed in MacSyncSheet(series: series, seasons: seasons, preselected: seed.seasons) }
         .sheet(isPresented: $showPreset) { MacShowPresetSheet(series: series) }
         .sheet(isPresented: $paywall) { MacPaywall() }

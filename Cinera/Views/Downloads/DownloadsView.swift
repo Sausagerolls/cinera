@@ -35,11 +35,6 @@ struct DownloadsView: View {
                             set: { DownloadManager.shared.maxConcurrent = $0 })) {
                             ForEach(1...6, id: \.self) { Text("\($0)").tag($0) }
                         }
-                        Picker("Maximum Space", selection: Binding(
-                            get: { DownloadManager.shared.storageLimitGB },
-                            set: { DownloadManager.shared.storageLimitGB = $0 })) {
-                            ForEach(DownloadManager.storageLimitChoices, id: \.self) { Text(DownloadManager.storageLimitLabel($0)).tag($0) }
-                        }
                     } footer: {
                         let held = DownloadManager.shared.heldForSpace.count
                         if held > 0 {
@@ -49,8 +44,6 @@ struct DownloadsView: View {
                             Text("Extra downloads wait their turn, paused where they got to. Downloads that would go over the maximum space wait until there's room.")
                         }
                     }
-
-                    MacShareSection()
 
                     if !dl.activeDownloads.isEmpty {
                         Section {
@@ -86,6 +79,8 @@ struct DownloadsView: View {
                                 .onDelete { idx in idx.map { done[$0].id }.forEach(dl.delete) }
                         }
                     }
+
+                    MacShareSection()
                 }
                 .scrollContentBackground(.hidden)
         }

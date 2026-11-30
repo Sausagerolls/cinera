@@ -6,6 +6,7 @@ struct PlayerControls: View {
     let pip: PiPState
     @Binding var showInfo: Bool
     @Binding var showTools: Bool
+    @Binding var showQueue: Bool
     let close: () -> Void
     let interacted: () -> Void
 
@@ -64,6 +65,10 @@ struct PlayerControls: View {
                 }
                 if pip.isPossible && !controller.usesMPV {
                     CircleIcon(system: pip.isActive ? "pip.exit" : "pip.enter") { pip.toggle(); interacted() }
+                }
+                if !controller.upcoming.isEmpty {
+                    CircleIcon(system: "list.bullet.rectangle") { showQueue = true; interacted() }
+                        .accessibilityLabel("Up Next")
                 }
                 tracksMenu
                 settingsMenu
@@ -313,11 +318,11 @@ struct UpNextCard: View {
     var body: some View {
         HStack(spacing: 10) {
             Button(action: play) {
+                // The whole tile is sized, not just the picture: the shade
+                // layer would otherwise spread to fill the player.
                 ZStack {
                     ArtworkImage(episode.episodeStillURL(width: 300), maxPixel: 300)
                         .spoilerBlur(episode)
-                        .frame(width: 88, height: 50)
-                        .clipped()
                     Color.black.opacity(0.3)
                     ZStack {
                         Circle().stroke(.white.opacity(0.3), lineWidth: 3)
@@ -329,6 +334,7 @@ struct UpNextCard: View {
                     }
                     .frame(width: 26, height: 26)
                 }
+                .frame(width: 88, height: 50)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(PressScaleStyle())
@@ -396,5 +402,41 @@ struct PlaybackInfoSheet: View {
             .navigationTitle("Playback Info")
             .navigationBarTitleDisplayMode(.inline)
         }
+    }
+}
+
+/// Upcoming episodes (or the rest of a playlist), to jump to any of them.
+struct UpNextQueueSheet: View {
+    let controller: PlayerController
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            List(controller.upcoming) { item in
+                Button {
+                    dismiss()
+                    controller.jump(to: item)
+                } label: {
+                    HStack(spacing: 12) {
+                        ArtworkImage(item.episodeStillURL(width: 300), maxPixel: 300)
+                            .spoilerBlur(item)
+                            .frame(width: 100, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.displayName).font(.subheadline.weight(.semibold)).lineLimit(2)
+                            Text([item.episodeCode, Fmt.runtime(item.runtime)].compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "play.fill").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .navigationTitle("Up Next")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .preferredColorScheme(.dark)
     }
 }

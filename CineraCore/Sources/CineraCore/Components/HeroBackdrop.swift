@@ -17,6 +17,7 @@ public struct HeroBackdrop: View {
     }
 
     public var body: some View {
+        let k = DisplayPreferences.shared.increaseContrast ? 1.25 : 1.0
         ZStack {
             Color.clear
                 .frame(minWidth: 0, maxWidth: .infinity)
@@ -24,13 +25,13 @@ public struct HeroBackdrop: View {
                 .clipped()
             // Behind the text: strongest bottom-left, gone by the middle.
             LinearGradient(stops: [
-                .init(color: Color.cineraHeroShade.opacity(0.82), location: 0),
-                .init(color: Color.cineraHeroShade.opacity(0.45), location: 0.4),
+                .init(color: Color.cineraHeroShade.opacity(min(0.82 * k, 0.95)), location: 0),
+                .init(color: Color.cineraHeroShade.opacity(0.45 * k), location: 0.4),
                 .init(color: .clear, location: 0.72),
             ], startPoint: .leading, endPoint: .trailing)
             LinearGradient(stops: [
                 .init(color: .clear, location: 0.3),
-                .init(color: Color.cineraHeroShade.opacity(0.55), location: 0.85),
+                .init(color: Color.cineraHeroShade.opacity(0.55 * k), location: 0.85),
             ], startPoint: .top, endPoint: .bottom)
             // Toolbar title and buttons over the top of the picture.
             if topShade {
@@ -40,6 +41,7 @@ public struct HeroBackdrop: View {
             }
         }
         .mask {
+            // Fades into the page at the bottom.
             LinearGradient(stops: [
                 .init(color: .black, location: 0),
                 .init(color: .black, location: fadeStart),

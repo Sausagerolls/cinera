@@ -142,6 +142,30 @@ public struct Chapter: Codable, Hashable, Sendable {
     public var imageTag: String?
 }
 
+public extension Array where Element == Chapter {
+    /// Intro, credits and recap taken from chapter names in the file
+    /// ("Intro", "Opening", "OP", "Credits", "Ending", "ED", "Recap", "Preview"),
+    /// for servers without intro detection.
+    func segments(itemId: String, runtime: TimeInterval?) -> [MediaSegment] {
+        let sorted = self.filter { $0.startPositionTicks != nil }.sorted { $0.startPositionTicks! < $1.startPositionTicks! }
+        var out: [MediaSegment] = []
+        for (i, c) in sorted.enumerated() {
+            let n = (c.name ?? "").lowercased().trimmingCharacters(in: .whitespaces)
+            let type: String?
+            if ["intro", "opening", "op", "opening credits", "theme", "title sequence", "opening theme"].contains(n) || n.hasPrefix("intro") || n.hasPrefix("opening") { type = "Intro" }
+            else if ["credits", "ending", "ed", "end credits", "closing credits", "outro", "end"].contains(n) || n.hasPrefix("credits") || n.hasPrefix("ending") || n.hasPrefix("end credits") { type = "Outro" }
+            else if n == "recap" || n.hasPrefix("previously") || n.hasPrefix("recap") { type = "Recap" }
+            else if n == "preview" || n.hasPrefix("next episode") || n.hasPrefix("preview") { type = "Preview" }
+            else { type = nil }
+            guard let type, let start = c.startPositionTicks else { continue }
+            let end = i + 1 < sorted.count ? sorted[i + 1].startPositionTicks! : runtime.map { Int64($0 * 10_000_000) } ?? start
+            guard end > start + 30_000_000 else { continue }   // at least 3 s
+            out.append(MediaSegment(id: "\(itemId).chapter.\(i)", type: type, startTicks: start, endTicks: end))
+        }
+        return out
+    }
+}
+
 public struct TrickplayInfo: Codable, Hashable, Sendable {
     public var width: Int
     public var height: Int
@@ -224,7 +248,13 @@ public struct BaseItem: Codable, Identifiable, Sendable {
 }
 
 extension BaseItem: Hashable {
-    public static func == (lhs: BaseItem, rhs: BaseItem) -> Bool { lhs.id == rhs.id }
+    /// Same title and same watch state. Comparing the watch state too lets
+    /// SwiftUI redraw a row when it's marked watched (with id alone, views
+    /// treated the updated item as unchanged and kept the old blur and tick).
+    /// Hashing stays on id, which equal items always share.
+    public static func == (lhs: BaseItem, rhs: BaseItem) -> Bool {
+        lhs.id == rhs.id && lhs.userData == rhs.userData
+    }
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 

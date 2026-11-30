@@ -34,7 +34,23 @@ public final class PlayerController {
     public private(set) var item: BaseItem
     public let player = AVPlayer()
 
-    public private(set) var isPlaying = false
+    public private(set) var isPlaying = false {
+        didSet { if isPlaying != oldValue { keepDisplayAwake(isPlaying) } }
+    }
+    /// Mac: stops the display dimming and sleeping while a video plays
+    /// (iOS does this with the idle timer in the player screen).
+    @ObservationIgnored private var awakeActivity: NSObjectProtocol?
+    private func keepDisplayAwake(_ on: Bool) {
+        #if os(macOS)
+        if on, awakeActivity == nil {
+            awakeActivity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated],
+                                                                 reason: "Playing video")
+        } else if !on, let a = awakeActivity {
+            ProcessInfo.processInfo.endActivity(a)
+            awakeActivity = nil
+        }
+        #endif
+    }
     public private(set) var isBuffering = true
     public private(set) var currentTime: TimeInterval = 0
     public private(set) var duration: TimeInterval = 0
@@ -137,6 +153,7 @@ public final class PlayerController {
 
     /// Stops playback and tells the server.
     public func stop() async {
+        keepDisplayAwake(false)
         countdownTask?.cancel()
         NowPlaying.clear()
         player.pause()
@@ -157,6 +174,9 @@ public final class PlayerController {
 
     private func load(startAt: TimeInterval, audioIndex: Int?, subtitleIndex: Int?, keepSubtitle: SubtitleOption? = nil) async {
         isBuffering = true
+        // A new title: no Up Next card from the previous one.
+        countdownTask?.cancel()
+        upNextCountdown = nil
 
         // 1. Downloaded copy wins.
         if let local = DownloadManager.shared.localFile(for: item.id) {
@@ -167,7 +187,15 @@ public final class PlayerController {
             let nativeFile = ["mp4", "m4v", "mov"].contains(local.pathExtension.lowercased())
             replaceItem(url: local, startAt: startAt,
                         useMPV: !nativeFile || settings.engine == .mpv || PlayerPreferences.shared.needsMPV)
-            if !usesMPV { loadLocalAudioTracks() } else { audioTracks = mediaSource?.audioStreams ?? [] }
+            if !usesMPV { loadLocalAudioTracks() } else {
+                audioTracks = mediaSource?.audioStreams ?? []
+                selectedAudioIndex = mediaSource?.defaultAudioStreamIndex ?? audioTracks.first?.index
+                // Downloads with several languages: play the preferred one.
+                if audioIndex == nil, let lang = preferredAudioLanguage,
+                   let match = audioTracks.first(where: { Languages.same($0.language, lang) }) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.selectAudio(match.index) }
+                }
+            }
             applyDefaultSubtitle(preferred: keepSubtitle)
             return
         }
@@ -252,9 +280,28 @@ public final class PlayerController {
 
             audioTracks = source.audioStreams
             selectedAudioIndex = audioIndex ?? source.defaultAudioStreamIndex ?? audioTracks.first?.index
+            // Audio description (Accessibility), in the preferred language if possible.
+            var adPicked = false
+            if audioIndex == nil, DisplayPreferences.shared.preferAudioDescription {
+                func isAD(_ s: MediaStream) -> Bool {
+                    let t = (s.displayTitle ?? s.title ?? "").lowercased()
+                    return t.contains("description") || t.contains("descriptive") || t.contains(" ad") || t.hasPrefix("ad ")
+                }
+                let ad = audioTracks.first { isAD($0) && (preferredAudioLanguage == nil || Languages.same($0.language, preferredAudioLanguage)) }
+                    ?? audioTracks.first(where: isAD)
+                if let ad, ad.index != selectedAudioIndex {
+                    if let sid = info.playSessionId, playMethod != .directPlay { await client.stopTranscode(playSessionId: sid) }
+                    if !(useMPV && playMethod == .directPlay) {
+                        await load(startAt: startAt, audioIndex: ad.index, subtitleIndex: subtitleIndex, keepSubtitle: keepSubtitle)
+                        return
+                    }
+                    selectedAudioIndex = ad.index
+                    adPicked = true
+                }
+            }
             // Preferred audio language (app setting or this show's preset).
-            if audioIndex == nil, let lang = preferredAudioLanguage,
-               let match = audioTracks.first(where: { $0.language == lang }), match.index != selectedAudioIndex {
+            if audioIndex == nil, !adPicked, let lang = preferredAudioLanguage,
+               let match = audioTracks.first(where: { Languages.same($0.language, lang) }), match.index != selectedAudioIndex {
                 if useMPV && playMethod == .directPlay {
                     selectedAudioIndex = match.index   // applied to mpv after load
                 } else {
@@ -365,6 +412,14 @@ public final class PlayerController {
         if let q = queuedNext { nextEpisode = q }
         guard let client, !Connectivity.shared.isOffline else {
             if nextEpisode == nil { nextEpisode = OfflineCatalog.nextEpisode(after: item) }
+            // Downloads keep their intro/credits timings for skip buttons.
+            segments = DownloadManager.shared.record(for: item.id)?.segments ?? []
+            if segments.isEmpty, let rec = DownloadManager.shared.record(for: item.id) {
+                segments = (rec.item.chapters ?? item.chapters ?? []).segments(itemId: item.id, runtime: item.runtime)
+            }
+            DebugLog.write("[Segments] offline \(item.id): \(segments.count) saved")
+            upcoming = OfflineCatalog.episodes(after: item, limit: 12)
+            if let i = queue.firstIndex(where: { $0.id == item.id }) { upcoming = Array(queue.dropFirst(i + 1).prefix(20)) }
             return
         }
         if let full = try? await client.item(item.id) {
@@ -376,6 +431,10 @@ public final class PlayerController {
             trickplay = TrickplayProvider(item: item, sourceId: src, client: client)
         }
         segments = (try? await client.mediaSegments(item.id)) ?? []
+        if segments.isEmpty, let saved = DownloadManager.shared.record(for: item.id)?.segments, !saved.isEmpty { segments = saved }
+        if segments.isEmpty { segments = (item.chapters ?? []).segments(itemId: item.id, runtime: item.runtime) }
+        if !segments.isEmpty { DownloadManager.shared.noteSegments(item.id, segments) }
+        DebugLog.write("[Segments] using \(segments.count) for \(item.id) (chapters: \((item.chapters ?? []).compactMap(\.name).prefix(12).joined(separator: ", ")))")
         if queuedNext == nil, item.isEpisode, let sid = item.seriesId {
             nextEpisode = try? await client.episode(after: item.id, seriesId: sid)
         }
@@ -589,8 +648,15 @@ public final class PlayerController {
         let presetSub = preset?.subtitleLanguage
         if presetSub != "off", presetSub != nil || settings.subtitlesOn {
             let lang = presetSub ?? settings.preferredSubtitleLanguage
-            pick = text.first { !lang.isEmpty && $0.language == lang && !$0.isForced }
-                ?? text.first { !$0.isForced }
+            let sdh = DisplayPreferences.shared.preferSDH
+            func isSDH(_ o: SubtitleOption) -> Bool {
+                let l = o.label.lowercased()
+                return l.contains("sdh") || l.contains("cc") || l.contains("hearing") || l.contains("deaf")
+            }
+            let candidates = text.filter { !$0.isForced }
+            let inLang = candidates.filter { !lang.isEmpty && Languages.same($0.language, lang) }
+            pick = (sdh ? inLang.first(where: isSDH) : nil) ?? inLang.first
+                ?? (sdh ? candidates.first(where: isSDH) : nil) ?? candidates.first
         } else {
             // Forced subs (foreign-language dialogue) always show.
             let audioLang = audioTracks.first { $0.index == selectedAudioIndex }?.language
@@ -647,6 +713,11 @@ public final class PlayerController {
             }
             localAudioOptions = map
             if tracks.count > 1 { audioTracks = tracks }
+            // Several languages in the file: start in the preferred one.
+            if let lang = preferredAudioLanguage, tracks.count > 1,
+               let match = tracks.first(where: { Languages.same($0.language, lang) }), let opt = map[match.index] {
+                player.currentItem?.select(opt, in: group)
+            }
             if let cur = player.currentItem?.currentMediaSelection.selectedMediaOption(in: group),
                let idx = map.first(where: { $0.value == cur })?.key {
                 selectedAudioIndex = idx
@@ -727,7 +798,10 @@ public final class PlayerController {
         }
 
         // Up next: from the credits segment, or the final 30 seconds.
-        guard nextEpisode != nil, !dismissedUpNext, upNextCountdown == nil, duration > 60 else { return }
+        // (Not while a new episode is still starting: its time and length
+        // can briefly be the previous one's.)
+        guard nextEpisode != nil, !dismissedUpNext, upNextCountdown == nil, duration > 60,
+              !isBuffering, isPlaying else { return }
         let creditsStart = segments.first { $0.type == "Outro" }?.start ?? (duration - 30)
         if t >= creditsStart && t < duration - 1 {
             startCountdown()
@@ -901,6 +975,7 @@ public final class PlayerController {
         }
         LibraryStore.shared.invalidateHome()
         LibraryStore.shared.noteUserDataChanged()
+        WatchStats.shared.markStale()
     }
 
     private func configureAudioSession() {

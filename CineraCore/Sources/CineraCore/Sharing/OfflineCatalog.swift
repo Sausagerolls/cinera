@@ -79,6 +79,14 @@ public enum OfflineCatalog {
     }
     #endif
 
+    /// Downloaded (or Mac-shared) episodes after this one, in order.
+    public static func episodes(after item: BaseItem, limit: Int) -> [BaseItem] {
+        guard let sid = item.seriesId else { return [] }
+        let eps = episodes(forSeries: sid)
+        guard let i = eps.firstIndex(where: { $0.id == item.id }) else { return [] }
+        return Array(eps.dropFirst(i + 1).prefix(limit))
+    }
+
     public static func nextEpisode(after item: BaseItem) -> BaseItem? {
         guard let sid = item.seriesId else { return nil }
         let eps = episodes(forSeries: sid)

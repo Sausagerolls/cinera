@@ -30,6 +30,11 @@ public actor ImageLoader {
 
     init() { memory.totalCostLimit = 200 << 20 }
 
+    /// Drops an image from memory (its file was replaced).
+    public func forget(_ url: URL) {
+        memory.removeObject(forKey: url as NSURL)
+    }
+
     nonisolated public func cached(_ url: URL) -> CGImage? {
         memory.object(forKey: url as NSURL)?.image
     }

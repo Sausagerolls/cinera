@@ -199,6 +199,14 @@ enum SidebarItem: Hashable {
 struct MainWindow: View {
     @State private var selection: SidebarItem? = .home
     @State private var path = NavigationPath()
+
+    /// Sidebar selection that also goes back to the top of a section when
+    /// its row is clicked again (e.g. Home after opening a title from it).
+    private var reselecting: Binding<SidebarItem?> {
+        Binding(get: { selection }, set: { new in
+            if new == selection { path = NavigationPath() } else { selection = new }
+        })
+    }
     @State private var query = ""
     @FocusState private var searchFocused: Bool
     private var library: LibraryStore { LibraryStore.shared }
@@ -214,15 +222,15 @@ struct MainWindow: View {
                 .padding(.bottom, 4)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    SidebarRow("Home", "house", .home, $selection, shortcut: "1")
-                    SidebarRow("Films", "film", .films, $selection, shortcut: "2")
-                    SidebarRow("TV Shows", "tv", .shows, $selection, shortcut: "3")
-                    SidebarRow("Collections", "square.stack", .collections, $selection, shortcut: "4")
-                    SidebarRow("Playlists", "music.note.list", .playlists, $selection, shortcut: "5")
-                    SidebarRow("Watchlist", "bookmark", .watchlist, $selection, shortcut: "6")
-                    SidebarRow("Downloads", "arrow.down.circle", .downloads, $selection, shortcut: "7",
+                    SidebarRow("Home", "house", .home, reselecting, shortcut: "1")
+                    SidebarRow("Films", "film", .films, reselecting, shortcut: "2")
+                    SidebarRow("TV Shows", "tv", .shows, reselecting, shortcut: "3")
+                    SidebarRow("Collections", "square.stack", .collections, reselecting, shortcut: "4")
+                    SidebarRow("Playlists", "music.note.list", .playlists, reselecting, shortcut: "5")
+                    SidebarRow("Watchlist", "bookmark", .watchlist, reselecting, shortcut: "6")
+                    SidebarRow("Downloads", "arrow.down.circle", .downloads, reselecting, shortcut: "7",
                                badge: DownloadManager.shared.activeDownloads.count)
-                    SidebarRow("Stats", "chart.bar.xaxis", .stats, $selection, shortcut: "8")
+                    SidebarRow("Stats", "chart.bar.xaxis", .stats, reselecting, shortcut: "8")
                     if !library.visibleLibraries.isEmpty && !Connectivity.shared.isOffline {
                         Text("Libraries")
                             .font(.caption.weight(.semibold))
@@ -231,7 +239,7 @@ struct MainWindow: View {
                             .padding(.top, 14)
                             .padding(.bottom, 4)
                         ForEach(library.visibleLibraries) { lib in
-                            SidebarRow(lib.displayName, lib.libraryKind.icon, .library(lib.id), $selection)
+                            SidebarRow(lib.displayName, lib.libraryKind.icon, .library(lib.id), reselecting)
                         }
                     }
                 }

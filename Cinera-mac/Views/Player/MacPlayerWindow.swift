@@ -492,11 +492,14 @@ struct MacUpNext: View {
     var body: some View {
         HStack(spacing: 10) {
             Button(action: play) {
+                // The whole tile is sized, not just the picture: the shade
+                // layer would otherwise spread to fill the player.
                 ZStack {
-                    ArtworkImage(episode.episodeStillURL(width: 300), maxPixel: 300).spoilerBlur(episode).frame(width: 96, height: 54).clipped()
+                    ArtworkImage(episode.episodeStillURL(width: 300), maxPixel: 300).spoilerBlur(episode)
                     Color.black.opacity(0.3)
                     Image(systemName: "play.fill").font(.headline)
                 }
+                .frame(width: 96, height: 54)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .contentShape(Rectangle())
             }
@@ -515,6 +518,7 @@ struct MacUpNext: View {
             .help("Hide Up Next")
         }
         .padding(8)
+        .fixedSize()
         .cineraGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

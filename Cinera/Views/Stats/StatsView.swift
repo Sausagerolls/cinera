@@ -19,6 +19,18 @@ struct StatsView: View {
                 }
             } else if let s = stats.summary {
                 content(s)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if stats.isCached, let d = stats.lastUpdated {
+                            Label("Offline · last updated \(d.formatted(.relative(presentation: .named)))", systemImage: "clock.arrow.circlepath")
+                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(Color.cineraSurface, in: Capsule())
+                                .padding(.vertical, 6)
+                        }
+                    }
+            } else if stats.isCached == false && Connectivity.shared.isOffline {
+                ContentUnavailableView("No Saved Stats", systemImage: "wifi.slash",
+                                       description: Text("Open Watch Stats once while connected to save them for offline."))
             } else {
                 ProgressView()
             }

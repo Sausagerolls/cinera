@@ -51,6 +51,8 @@ struct LibraryView: View {
 
         .task(id: libraries.map(\.id)) { await browser.loadIfNeeded() }
         .onChange(of: Connectivity.shared.isOffline) { _, _ in browser.reload() }
+        // Offline lists come from downloads: follow removals straight away.
+        .onChange(of: DownloadManager.shared.records.count) { _, _ in if Connectivity.shared.isOffline { browser.reload() } }
     }
 
     private var showsScrubber: Bool {
