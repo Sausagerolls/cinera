@@ -13,6 +13,11 @@ public final class CloudSettings {
         "pb.wifiBitrate", "pb.cellBitrate", "pb.codec", "pb.hdr", "pb.forceTranscode", "pb.autoNext",
         "pb.skipIntro", "pb.skipCredits", "pb.audioLang", "pb.subLang", "pb.subsOn", "pb.subScale",
         "pb.skipFwd", "pb.skipBack", "dl.quality",
+        // Viewing and accessibility
+        "display.hideSpoilers", "a11y.reduceMotion", "a11y.contrast", "a11y.sdh", "a11y.ad",
+        "cinera.appearance", "cinera.colorVision",
+        // Subtitle style and theme (Pro)
+        "px.subFont", "px.subColour", "px.subBackdrop", "px.subPosition", "px.subBold", "px.trueBlack",
     ]
 
     public static var isEnabled: Bool {
@@ -40,12 +45,25 @@ public final class CloudSettings {
             MainActor.assumeIsolated { self?.schedulePush() }
         }
         kvs.synchronize()
-        // A fresh install adopts what's in iCloud; otherwise local wins.
-        if defaults.object(forKey: "cinera.cloudSettingsSeeded") == nil {
-            defaults.set(true, forKey: "cinera.cloudSettingsSeeded")
-            pull(nil)
-        }
+        // Adopt what other devices changed, except settings changed here
+        // since the last sync (those are sent instead).
+        pull(Self.keys.filter { !changedHere($0) })
         schedulePush()
+    }
+
+    /// Values as of the last sync, to tell a change made on this device
+    /// from one that came from another device.
+    private var snapshot: [String: Any] {
+        get { defaults.dictionary(forKey: "cinera.cloudSnapshot") ?? [:] }
+        set { defaults.set(newValue, forKey: "cinera.cloudSnapshot") }
+    }
+
+    private func changedHere(_ key: String) -> Bool {
+        let local = defaults.object(forKey: key)
+        let synced = snapshot[key]
+        if local == nil { return false }
+        if synced == nil { return kvs.object(forKey: key) == nil }   // new here, nothing in iCloud yet
+        return !(local as AnyObject).isEqual(synced)
     }
 
     private func schedulePush() {
@@ -58,16 +76,24 @@ public final class CloudSettings {
         }
     }
 
+    /// Sends only settings changed on this device since the last sync, so
+    /// launching a device never overwrites what another device changed.
     private func push() {
         var changed = false
-        for k in Self.keys {
-            let local = defaults.object(forKey: k)
-            let remote = kvs.object(forKey: k)
-            if let local, !(local as AnyObject).isEqual(remote) {
+        var snap = snapshot
+        var updated = false
+        for k in Self.keys where changedHere(k) {
+            guard let local = defaults.object(forKey: k) else { continue }
+            if !(local as AnyObject).isEqual(kvs.object(forKey: k)) {
                 kvs.set(local, forKey: k)
                 changed = true
             }
+            snap[k] = local
+            updated = true
         }
+        // Only write when something moved, or the write itself would
+        // trigger another push.
+        if updated { snapshot = snap }
         if changed { kvs.synchronize() }
     }
 
@@ -75,13 +101,20 @@ public final class CloudSettings {
         guard Self.isEnabled else { return }
         applying = true
         defer { applying = false }
+        var snap = snapshot
         for k in keys ?? Self.keys where Self.keys.contains(k) {
-            if let v = kvs.object(forKey: k) { defaults.set(v, forKey: k) }
+            if let v = kvs.object(forKey: k) {
+                defaults.set(v, forKey: k)
+                snap[k] = v
+            }
         }
+        snapshot = snap
         HomeLayout.shared.reload()
         PlaybackSettings.shared.reload()
         LibraryVisibility.shared.reload()
         Theme.shared.reload()
+        DisplayPreferences.shared.reload()
+        PlayerPreferences.shared.reloadSynced()
         if let q = DownloadQuality(rawValue: defaults.integer(forKey: "dl.quality")), q != DownloadManager.shared.defaultQuality {
             DownloadManager.shared.defaultQuality = q
         }

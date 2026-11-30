@@ -7,6 +7,7 @@ struct HomeView: View {
     @Environment(\.horizontalSizeClass) private var hSize
     @State private var editing = false
     @State private var syncPlay = false
+    @State private var switchingUser = false
 
     private var library: LibraryStore { LibraryStore.shared }
     private var layout: HomeLayout { HomeLayout.shared }
@@ -40,20 +41,27 @@ struct HomeView: View {
         .navigationTitle(hasHero ? "" : "Home")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: HistoryRoute()) { Image(systemName: "clock.arrow.circlepath") }
-                    .accessibilityLabel("History")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
                 Button { syncPlay = true } label: {
-                    Image(systemName: SyncPlayManager.shared.isActive ? "person.2.fill" : "person.2")
+                    Image(systemName: SyncPlayManager.shared.isActive ? "play.rectangle.on.rectangle.fill" : "play.rectangle.on.rectangle")
                 }
-                .accessibilityLabel("SyncPlay")
+                .accessibilityLabel("SyncPlay: watch with others")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }
                     .accessibilityLabel("Customise Home")
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { switchingUser = true } label: {
+                    UserAvatar(Session.shared.current, size: 28)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Switch user, signed in as \(Session.shared.userName ?? "")")
+            }
         }
+        .sheet(isPresented: $switchingUser) { AccountSwitcherSheet() }
+        #if DEBUG
+        .task { if UserDefaults.standard.bool(forKey: "shotSwitcher") { try? await Task.sleep(for: .seconds(3)); switchingUser = true } }
+        #endif
         .sheet(isPresented: $syncPlay) { SyncPlaySheet() }
         .toolbarBackground(.hidden, for: .navigationBar)
         .refreshable { await library.loadHome(force: true) }

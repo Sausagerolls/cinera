@@ -136,6 +136,17 @@ public final class PlayerPreferences {
 
     private var pro: Bool { ProStore.shared.isPro }
 
+    /// Picks up subtitle style and true black from another device (iCloud).
+    public func reloadSynced() {
+        let d = UserDefaults.standard
+        if let f = SubtitleFont(rawValue: d.string(forKey: "px.subFont") ?? ""), f != subtitleFont { subtitleFont = f }
+        if let c = SubtitleColour(rawValue: d.string(forKey: "px.subColour") ?? ""), c != subtitleColour { subtitleColour = c }
+        if let b = SubtitleBackdrop(rawValue: d.string(forKey: "px.subBackdrop") ?? ""), b != subtitleBackdrop { subtitleBackdrop = b }
+        if d.double(forKey: "px.subPosition") != subtitlePosition { subtitlePosition = d.double(forKey: "px.subPosition") }
+        if let bold = d.object(forKey: "px.subBold") as? Bool, bold != subtitleBold { subtitleBold = bold }
+        if d.bool(forKey: "px.trueBlack") != trueBlack { trueBlack = d.bool(forKey: "px.trueBlack") }
+    }
+
     /// Style only applies with Pro; otherwise the default look.
     public var effectiveFont: SubtitleFont { pro ? subtitleFont : .system }
     public var effectiveColour: SubtitleColour { pro ? subtitleColour : .white }

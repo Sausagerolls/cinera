@@ -110,6 +110,10 @@ struct MainTabView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .tabViewSidebarHeader {
+            AccountSwitcher(size: 34) { tab = .settings }
+                .padding(.vertical, 6)
+        }
         // iPad: a compact size class gives the TabView the iPhone-style bottom
         // tab bar; each tab's content gets the real size class back (TabStack).
         .environment(\.horizontalSizeClass, usesSidebar ? hSize : .compact)
@@ -177,6 +181,7 @@ extension MainTabView {
         default: break
         }
         if d.bool(forKey: "shotDownloads") { homePath.append(DownloadsRoute()) }
+        if d.bool(forKey: "shotDrawer") { drawer.open() }
         if let id = d.string(forKey: "shotItem") { await DeepLink.shared.open(id: id) }
         if let id = d.string(forKey: "shotPlay"), let item = try? await Session.shared.client?.item(id) {
             presenter.play(item, from: d.double(forKey: "shotAt"))
@@ -258,13 +263,7 @@ struct SidebarDrawerView: View {
         let library = LibraryStore.shared
         return ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 12) {
-                    UserAvatar(Session.shared.current, size: 40)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(Session.shared.userName ?? "").font(.headline)
-                        Text(Session.shared.serverName ?? "").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+                AccountSwitcher(size: 40) { go(.settings) }
                 .padding(.horizontal, 12)
                 .padding(.top, 60)
                 .padding(.bottom, 18)
@@ -448,5 +447,32 @@ struct LiveTVTab: View {
     @Environment(PlayerPresenter.self) private var presenter
     var body: some View {
         LiveTVView { presenter.play($0) }
+    }
+}
+
+/// The signed-in user's avatar and name; tap for "Who's Watching?" to
+/// switch user or server (the same screen as the Home avatar button).
+struct AccountSwitcher: View {
+    var size: CGFloat = 40
+    let manage: () -> Void
+    @State private var showing = false
+
+    var body: some View {
+        let s = Session.shared
+        Button { showing = true } label: {
+            HStack(spacing: 12) {
+                UserAvatar(s.current, size: size)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(s.userName ?? "").font(.headline).foregroundStyle(.primary)
+                    Text(s.serverName ?? s.serverURL?.host ?? "").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Account: \(s.userName ?? ""), \(s.serverName ?? ""). Switch user")
+        .sheet(isPresented: $showing) { AccountSwitcherSheet() }
     }
 }

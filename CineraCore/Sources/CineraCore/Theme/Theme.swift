@@ -91,6 +91,10 @@ public final class Theme {
     public func reload() {
         let v = AccentChoice(rawValue: UserDefaults.standard.string(forKey: "cinera.accent") ?? "") ?? .gold
         if v != accentChoice { accentChoice = v }
+        let a = AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "cinera.appearance") ?? "") ?? .dark
+        if a != appearance { appearance = a }
+        let c = ColorVision(rawValue: UserDefaults.standard.string(forKey: "cinera.colorVision") ?? "") ?? .standard
+        if c != colorVision { colorVision = c }
     }
 
     /// Pro-only accents fall back to gold if Pro lapses.

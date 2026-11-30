@@ -36,11 +36,8 @@ struct MacHomeView: View {
         .navigationTitle("Home")
         .toolbar {
             ToolbarItemGroup {
-                Button { Task { await library.loadHome(force: true) } } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Refresh")
-                    .keyboardShortcut("r")
                 Button { syncPlay = true } label: {
-                    Image(systemName: SyncPlayManager.shared.isActive ? "person.2.fill" : "person.2")
+                    Image(systemName: SyncPlayManager.shared.isActive ? "play.rectangle.on.rectangle.fill" : "play.rectangle.on.rectangle")
                 }
                 .help("SyncPlay: watch with others on your server")
                 Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }

@@ -46,6 +46,16 @@ public final class DisplayPreferences {
 
     private init() {}
 
+    /// Picks up settings that arrived from another device (iCloud).
+    public func reload() {
+        let d = UserDefaults.standard
+        if d.bool(forKey: "display.hideSpoilers") != hideSpoilers { hideSpoilers = d.bool(forKey: "display.hideSpoilers") }
+        if d.bool(forKey: "a11y.reduceMotion") != reduceMotion { reduceMotion = d.bool(forKey: "a11y.reduceMotion") }
+        if d.bool(forKey: "a11y.contrast") != increaseContrast { increaseContrast = d.bool(forKey: "a11y.contrast") }
+        if d.bool(forKey: "a11y.sdh") != preferSDH { preferSDH = d.bool(forKey: "a11y.sdh") }
+        if d.bool(forKey: "a11y.ad") != preferAudioDescription { preferAudioDescription = d.bool(forKey: "a11y.ad") }
+    }
+
     public func hides(_ item: BaseItem) -> Bool {
         hideSpoilers && item.isEpisode && item.userData?.played != true
     }

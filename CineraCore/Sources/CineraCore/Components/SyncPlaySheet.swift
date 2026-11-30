@@ -105,7 +105,7 @@ public struct SyncPlayBadge: View {
         let sync = SyncPlayManager.shared
         if let g = sync.group {
             HStack(spacing: 6) {
-                Image(systemName: "person.2.fill")
+                Image(systemName: "play.rectangle.on.rectangle.fill")
                 Text(g.groupName ?? "SyncPlay").lineLimit(1)
                 if let n = g.participants?.count, n > 0 { Text("\u{00B7} \(n)") }
                 if sync.groupState == "Waiting" || sync.groupState == "Buffering" {

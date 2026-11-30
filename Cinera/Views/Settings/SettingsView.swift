@@ -122,6 +122,9 @@ struct SettingsView: View {
             }
 
             Section("More") {
+                NavigationLink { HistoryPage().background(CineraBackground()) } label: {
+                    SettingsRow(icon: "clock.arrow.circlepath", tint: .orange, title: "Watch History")
+                }
                 NavigationLink { StatsView() } label: {
                     SettingsRow(icon: "chart.bar.xaxis", tint: .indigo, title: "Watch Stats", pro: !pro.isPro)
                 }

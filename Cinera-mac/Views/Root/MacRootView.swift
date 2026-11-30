@@ -427,30 +427,32 @@ struct MacLibraryLink: Hashable {
 
 private struct SidebarFooter: View {
     @Environment(\.openSettings) private var openSettings
+    @State private var switching = false
+    @State private var adding = false
     var body: some View {
         let s = Session.shared
         HStack(spacing: 10) {
-            Menu {
-                ForEach(s.accounts) { a in
-                    Button { if !ParentalControls.shared.isLocked { s.switchTo(a) } } label: {
-                        if a.id == s.current?.id { Label("\(a.userName) — \(a.displayServer)", systemImage: "checkmark") }
-                        else { Text("\(a.userName) — \(a.displayServer)") }
-                    }
-                }
-                Divider()
-                Button("Manage Accounts…") { openSettings() }
-            } label: {
+            // A button, not a menu: macOS menus can't draw the profile picture.
+            Button { switching = true } label: {
                 HStack(spacing: 10) {
                     UserAvatar(s.current, size: 28)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(s.userName ?? "").font(.callout.weight(.semibold)).lineLimit(1)
                         Text(s.serverName ?? s.serverURL?.host ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 }
+                .contentShape(Rectangle())
             }
-            .menuStyle(.button)
             .buttonStyle(.plain)
-            .menuIndicator(s.accounts.count > 1 ? .visible : .hidden)
+            .help("Switch user or server")
+            #if DEBUG
+            .task { if UserDefaults.standard.bool(forKey: "shotSwitcher") { try? await Task.sleep(for: .seconds(4)); switching = true } }
+            #endif
+            .sheet(isPresented: $switching) {
+                AccountSwitcherView { adding = true }
+                    .sheet(isPresented: $adding) { MacConnectView(adding: true).frame(width: 900, height: 560) }
+            }
             Spacer()
             Button { openSettings() } label: { Image(systemName: "gearshape") }
                 .buttonStyle(.borderless)

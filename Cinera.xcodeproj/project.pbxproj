@@ -59,6 +59,7 @@
 		D2A92AC1515A6916340C1E1D /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A574120D25FBEB628459DE8 /* PaywallView.swift */; };
 		D698F582BF97EE44A443538B /* MacDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB0C827C84CA4BF08746E1BE /* MacDetailViews.swift */; };
 		E46615F6873B168E44BADEB8 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84E9D65CECF5D4D37765C33A /* RootView.swift */; };
+		E6551E3871EFC548B507C4F2 /* AccountSwitcherSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECD2C0D6CB5DBF07D5BA11BD /* AccountSwitcherSheet.swift */; };
 		EA51B5BE80C6CDA0C6771941 /* MacConnectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8485EDCEB083683EEA76287 /* MacConnectView.swift */; };
 		FB457C27FD565888275F7102 /* MacStatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 664A33E074BCE36DA82576F1 /* MacStatsView.swift */; };
 		FF872DC0409D1E616AE388BB /* MacPlayerWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31D2DCB4414433B07F050B1F /* MacPlayerWindow.swift */; };
@@ -156,6 +157,7 @@
 		DB2E8DA6197D7076DCD9884C /* MacDownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDownloadsView.swift; sourceTree = "<group>"; };
 		E8485EDCEB083683EEA76287 /* MacConnectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacConnectView.swift; sourceTree = "<group>"; };
 		ECA7A6AAFC2387C32546A5F5 /* MacRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRootView.swift; sourceTree = "<group>"; };
+		ECD2C0D6CB5DBF07D5BA11BD /* AccountSwitcherSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSwitcherSheet.swift; sourceTree = "<group>"; };
 		F126B8CDF835BA3301F5FF06 /* Cinera.storekit */ = {isa = PBXFileReference; path = Cinera.storekit; sourceTree = "<group>"; };
 		FE425E0AAABCD553E659BFA5 /* MacSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSettingsView.swift; sourceTree = "<group>"; };
 		FFDE85117D3988DF74FADF42 /* ItemMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemMenu.swift; sourceTree = "<group>"; };
@@ -441,6 +443,7 @@
 		E670701FC852EF73B26CD801 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
+				ECD2C0D6CB5DBF07D5BA11BD /* AccountSwitcherSheet.swift */,
 				45A0E298A50C719C8C85383E /* SettingsView.swift */,
 			);
 			path = Settings;
@@ -671,6 +674,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E6551E3871EFC548B507C4F2 /* AccountSwitcherSheet.swift in Sources */,
 				7DBCEE5FD5B97F537AB1984A /* CineraApp.swift in Sources */,
 				83713F05AB7006ED29B3E1AA /* CineraIntents.swift in Sources */,
 				176250D03FBC9B68EC7EEB66 /* ConnectView.swift in Sources */,
@@ -801,7 +805,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = J4UJD4Z33J;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -881,7 +885,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = J4UJD4Z33J;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
