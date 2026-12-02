@@ -173,7 +173,9 @@ public final class LibraryStore {
         homeTask = task
         await task.value
         homeTask = nil
-        Task { await LiveTVStore.shared.checkAvailability(); await ServerAdmin.shared.checkAdmin() }
+        ServerConnection.shared.start()
+        DownloadManager.shared.resumeQueue()
+        Task { await LiveTVStore.shared.checkAvailability(); await ServerAdmin.shared.checkAdmin(); await PlaybackHandoff.shared.refresh() }
     }
 
     private func performLoadHome(force: Bool) async {
@@ -352,7 +354,10 @@ public final class LibraryBrowser {
     public var resolution: ResolutionFilter = .any { didSet { if oldValue != resolution { reload() } } }
     public var rating: String? { didSet { if oldValue != rating { reload() } } }
     @ObservationIgnored private var jumpTask: Task<Void, Never>?
+    @ObservationIgnored private var lettersTask: Task<Void, Never>?
     public private(set) var ratings: [String] = []
+    /// Letters (and "#") that at least one title starts with, for the A–Z strip.
+    public private(set) var letters: [String] = []
 
     public var activeFilterCount: Int {
         [genre != nil, decade != nil, resolution != .any, rating != nil, filter != .all].filter { $0 }.count
@@ -385,10 +390,47 @@ public final class LibraryBrowser {
         items = []
         total = 0
         loadTask = Task { await loadMore() }
+        lettersTask?.cancel()
+        lettersTask = Task { await loadLetters() }
+    }
+
+    /// Which letters have titles, with the current filters.
+    private func loadLetters() async {
+        if Connectivity.shared.isOffline {
+            letters = Self.letters(from: items.map { $0.sortName ?? $0.name ?? "" })
+            return
+        }
+        guard let client = Session.shared.client else { return }
+        var names: [String] = []
+        let ids: [String?] = libraryIds.isEmpty ? [nil] : libraryIds
+        for id in ids {
+            var q = JellyfinClient.ItemQuery(parentId: id, types: types)
+            q.filter = filter
+            q.genres = genre.map { [$0] } ?? []
+            if let decade { q.years = Array(decade..<(decade + 10)) }
+            q.resolution = resolution
+            q.officialRatings = rating.map { [$0] } ?? []
+            q.light = true
+            guard let r = try? await client.items(q), !Task.isCancelled else { return }
+            names += r.items.map { $0.sortName ?? $0.name ?? "" }
+        }
+        letters = Self.letters(from: names)
+    }
+
+    static func letters(from names: [String]) -> [String] {
+        var found = Set<String>()
+        for n in names {
+            guard let c = n.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).uppercased().first else { continue }
+            found.insert(("A"..."Z").contains(String(c)) ? String(c) : "#")
+        }
+        return (found.contains("#") ? ["#"] : []) + found.filter { $0 != "#" }.sorted()
     }
 
     public func loadIfNeeded() async {
         if items.isEmpty && !isLoading { await loadMore() }
+        if letters.isEmpty && lettersTask == nil {
+            lettersTask = Task { await loadLetters() }
+        }
         if genres.isEmpty, !Connectivity.shared.isOffline, let client = Session.shared.client {
             var all = Set<String>()
             for id in libraryIds { all.formUnion((try? await client.genres(parentId: id, types: types)) ?? []) }
@@ -475,6 +517,7 @@ public final class LibraryBrowser {
         }
         items = sortLocally(list)
         total = items.count
+        letters = Self.letters(from: items.map { $0.sortName ?? $0.name ?? "" })
         let all = OfflineCatalog.movies + OfflineCatalog.series
         _ = dl
         genres = Array(Set(all.flatMap { $0.genres ?? [] })).sorted()

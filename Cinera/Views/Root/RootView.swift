@@ -6,18 +6,25 @@ struct RootView: View {
     @Environment(PlayerPresenter.self) private var presenter
     private var session: Session { Session.shared }
 
+    @State private var onboarding = Onboarding.isNeeded
+
     var body: some View {
         @Bindable var presenter = presenter
         Group {
-            if session.isAuthenticated {
+            if onboarding {
+                OnboardingView(connect: { ConnectView() }, done: { withAnimation { onboarding = false } })
+                    .transition(.opacity)
+            } else if session.showsLibrary {
                 MainTabView()
                     .transition(.opacity)
+                    .overlay(alignment: .top) { if session.browsingDownloads { SignedOutBanner() } }
             } else {
                 ConnectView()
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.35), value: session.isAuthenticated)
+        .animation(.easeInOut(duration: 0.35), value: session.showsLibrary)
+        .modifier(HandoffNoticeModifier())
         .preferredColorScheme(Theme.shared.colorScheme)
         .fullScreenCover(item: $presenter.request) { req in
             PlayerScreen(item: req.item, startAt: req.startAt, queue: req.queue, resume: req.resume)

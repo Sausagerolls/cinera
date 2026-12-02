@@ -166,13 +166,35 @@ public final class PlayerPreferences {
         brightness = 0; contrast = 0; saturation = 0; gamma = 0; deband = false; highQualityScaling = false
     }
 
-    /// mpv audio filter chain for the enabled tools.
-    var mpvAudioFilter: String {
+    /// mpv audio filter chain for the enabled tools, for a track with
+    /// `channels` channels.
+    ///
+    /// Uses only filters in the bundled ffmpeg (pan, equalizer, volume:
+    /// it has no compressor or limiter).
+    ///
+    /// Dialogue boost: surround tracks keep the centre channel (where
+    /// dialogue lives) at full level while the others are lowered; every
+    /// track gets a lift in the speech frequencies and less low rumble.
+    /// Night mode: deep bass (explosions, scores) turned well down and
+    /// voices lifted, so the volume can stay low. Each tool is a separate
+    /// filter, so one failing can't stop the other.
+    func mpvAudioFilter(channels: Int?) -> String {
         guard pro else { return "" }
         var f: [String] = []
-        // Lift the centre (dialogue) channel when downmixing, then even out.
-        if dialogueBoost { f.append("lavfi=[pan=stereo|FL=0.5*FC+0.6*FL+0.15*BL+0.15*SL|FR=0.5*FC+0.6*FR+0.15*BR+0.15*SR]") }
-        if nightMode { f.append("lavfi=[acompressor=threshold=-24dB:ratio=4:attack=5:release=200:makeup=6dB]") }
+        if dialogueBoost {
+            switch channels ?? 2 {
+            case 8...:
+                f.append("lavfi=[pan=stereo|c0=0.45*c0+0.9*c2+0.2*c4+0.2*c6|c1=0.45*c1+0.9*c2+0.2*c5+0.2*c7]")
+            case 6, 7:
+                f.append("lavfi=[pan=stereo|c0=0.5*c0+0.9*c2+0.25*c4|c1=0.5*c1+0.9*c2+0.25*c5]")
+            default:
+                break
+            }
+            f.append("lavfi=[equalizer=f=2800:t=q:w=1.4:g=6,equalizer=f=1200:t=q:w=1:g=3,equalizer=f=120:t=q:w=1:g=-4]")
+        }
+        if nightMode {
+            f.append("lavfi=[equalizer=f=50:t=q:w=1.2:g=-12,equalizer=f=110:t=q:w=1:g=-8,equalizer=f=3000:t=q:w=1.5:g=3]")
+        }
         return f.joined(separator: ",")
     }
 }

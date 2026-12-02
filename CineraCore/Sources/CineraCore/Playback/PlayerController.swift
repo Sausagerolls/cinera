@@ -147,6 +147,7 @@ public final class PlayerController {
         let resume = startAt ?? (item.progress != nil ? item.resumePosition : 0)
         await load(startAt: resume, audioIndex: nil, subtitleIndex: nil)
         SyncPlayManager.shared.playerStarted(self)
+        PlaybackHandoff.shared.playerStarted(self)
         await loadExtras()
     }
 
@@ -167,6 +168,7 @@ public final class PlayerController {
         NowPlaying.clear()
         endHandoff()
         SyncPlayManager.shared.playerStopped(self)
+        PlaybackHandoff.shared.playerStopped(self)
         statsTask?.cancel()
         player.pause()
         await reportStopped()
@@ -191,6 +193,14 @@ public final class PlayerController {
         countdownTask?.cancel()
         upNextCountdown = nil
 
+        #if DEBUG
+        // Test hook: play a local file (`-shotFile <path>`), e.g. a banding test clip.
+        if item.id == "cinera-localfile", let path = UserDefaults.standard.string(forKey: "shotFile") {
+            playMethod = .offline
+            replaceItem(url: URL(fileURLWithPath: path), startAt: startAt, useMPV: true)
+            return
+        }
+        #endif
         // 1. Downloaded copy wins.
         if let local = DownloadManager.shared.localFile(for: item.id) {
             playMethod = .offline
@@ -542,7 +552,11 @@ public final class PlayerController {
         guard let mpv else { return }
         let px = PlayerPreferences.shared
         let pro = ProStore.shared.isPro
-        mpv.setProperty("af", px.mpvAudioFilter)
+        let channels = audioTracks.first { $0.index == selectedAudioIndex }?.channels ?? mediaSource?.audioStreams.first?.channels
+        mpv.setProperty("af", px.mpvAudioFilter(channels: channels))
+        #if DEBUG
+        DebugLog.write("[Player] af=\(mpv.string("af") ?? "-")")
+        #endif
         mpv.setProperty("brightness", String(Int(pro ? px.brightness : 0)))
         mpv.setProperty("contrast", String(Int(pro ? px.contrast : 0)))
         mpv.setProperty("saturation", String(Int(pro ? px.saturation : 0)))
@@ -690,6 +704,17 @@ public final class PlayerController {
     }
 
     #if DEBUG
+    /// Test hook: the last second's loudness (RMS dBFS) after the audio tools.
+    public func debugAudioRMS() -> Double? {
+        guard let raw = mpv?.string("af-metadata/cinerastats") else { return nil }
+        // "key=value" pairs, one per line or comma separated.
+        for part in raw.split(whereSeparator: { $0 == "\n" || $0 == "," }) {
+            let kv = part.split(separator: "=", maxSplits: 1)
+            if kv.count == 2, kv[0].hasSuffix("Overall.RMS_level") { return Double(kv[1]) }
+        }
+        return nil
+    }
+
     /// Test hook: pretend playback stalled twice.
     public func debugSimulateStalls() {
         stalls = [Date().addingTimeInterval(-20)]
@@ -892,6 +917,12 @@ public final class PlayerController {
     }
 
     // MARK: Handoff
+
+    /// Another device took over: stop here completely (the player closes).
+    func stopForHandoff() {
+        if let mpv { mpv.pause() } else { player.pause() }
+        didFinish = true
+    }
 
     @ObservationIgnored private var handoff: NSUserActivity?
     @ObservationIgnored private var handoffUpdated = Date.distantPast

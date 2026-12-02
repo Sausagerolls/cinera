@@ -17,14 +17,21 @@ struct HomeView: View {
     private var posterWidth: CGFloat { hSize == .regular ? 160 : 124 }
     private var landscapeWidth: CGFloat { hSize == .regular ? 340 : 272 }
 
+    private var elsewhereRow: some View {
+        ElsewhereRow(cardWidth: landscapeWidth) { item, start in presenter.play(item, from: start) }
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
                 if offline {
                     offlineContent
                 } else {
-                    ForEach(layout.sections.filter(\.enabled)) { section in
+                    let sections = layout.sections.filter(\.enabled)
+                    if sections.first?.kind != .featured { elsewhereRow }
+                    ForEach(sections) { section in
                         row(section)
+                        if section.kind == .featured && section.id == sections.first?.id { elsewhereRow }
                     }
                     if library.isLoading && library.homeLoadedAt == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
@@ -40,11 +47,13 @@ struct HomeView: View {
         .ignoresSafeArea(edges: hasHero ? .top : [])
         .navigationTitle(hasHero ? "" : "Home")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { syncPlay = true } label: {
-                    Image(systemName: SyncPlayManager.shared.isActive ? "play.rectangle.on.rectangle.fill" : "play.rectangle.on.rectangle")
+            if !Connectivity.shared.isOffline {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { syncPlay = true } label: {
+                        Image(systemName: SyncPlayManager.shared.isActive ? "play.rectangle.on.rectangle.fill" : "play.rectangle.on.rectangle")
+                    }
+                    .accessibilityLabel("SyncPlay: watch with others")
                 }
-                .accessibilityLabel("SyncPlay: watch with others")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }

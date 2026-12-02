@@ -46,7 +46,8 @@ public struct CornerBadge: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Color.onCineraAccent, Color.cineraAccent)
-            } else if let n = item.unplayedCount, n > 0, item.isSeries || item.isSeason {
+            } else if let n = (Connectivity.shared.isOffline && item.isSeries ? dl.unwatchedDownloadedCount(forSeries: item.id) : item.unplayedCount),
+                      n > 0, item.isSeries || item.isSeason {
                 Text("\(n)")
                     .font(.caption2.weight(.heavy))
                     .monospacedDigit()

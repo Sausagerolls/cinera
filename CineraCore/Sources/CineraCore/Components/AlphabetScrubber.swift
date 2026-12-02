@@ -5,20 +5,39 @@ import SwiftUI
 /// The bubble tracks the finger continuously, letters near it magnify, and
 /// everything springs back when released.
 public struct AlphabetScrubber: View {
+    let letters: [String]
     let pick: (String?) -> Void
 
     @State private var dragY: CGFloat?
     @State private var current: String?
-    private static let letters = ["#"] + (65...90).map { String(UnicodeScalar($0)!) }
     private let follow = Animation.interactiveSpring(response: 0.22, dampingFraction: 0.86)
+    /// Height per letter at most, so a short list stays a short strip.
+    private let maxStep: CGFloat = 20
 
-    public init(pick: @escaping (String?) -> Void) {
+    /// `letters`: only those that have titles ("#" for numbers and symbols).
+    public init(letters: [String] = ["#"] + (65...90).map { String(UnicodeScalar($0)!) }, pick: @escaping (String?) -> Void) {
+        self.letters = letters
         self.pick = pick
     }
 
     public var body: some View {
+        GeometryReader { outer in
+            // Centred, and never taller than the space it's given.
+            let height = min(outer.size.height, CGFloat(letters.count) * maxStep)
+            strip
+                .frame(height: height)
+                .frame(maxHeight: .infinity, alignment: .center)
+        }
+        .frame(width: 34)
+        .padding(.vertical, 8)
+        #if os(iOS)
+        .sensoryFeedback(.selection, trigger: current)
+        #endif
+    }
+
+    private var strip: some View {
         GeometryReader { g in
-            let count = CGFloat(Self.letters.count)
+            let count = CGFloat(max(letters.count, 1))
             let step = g.size.height / count
             let active = dragY != nil
 
@@ -30,7 +49,7 @@ public struct AlphabetScrubber: View {
                     .shadow(color: .black.opacity(active ? 0.25 : 0), radius: 8)
 
                 VStack(spacing: 0) {
-                    ForEach(Array(Self.letters.enumerated()), id: \.offset) { i, l in
+                    ForEach(Array(letters.enumerated()), id: \.offset) { i, l in
                         let mag = magnification(index: i, step: step)
                         Text(l)
                             .font(.system(size: min(step * 0.72, 12), weight: .bold, design: .rounded))
@@ -64,9 +83,11 @@ public struct AlphabetScrubber: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
-                    let y = v.location.y
+                    guard !letters.isEmpty else { return }
+                    // Clamp to the strip so the bubble never leaves the screen.
+                    let y = min(max(v.location.y, 0), g.size.height)
                     let i = min(max(Int(y / step), 0), Int(count) - 1)
-                    let l = Self.letters[i]
+                    let l = letters[i]
                     withAnimation(dragY == nil ? .spring(duration: 0.25) : follow) {
                         dragY = y
                         if l != current { current = l }
@@ -84,11 +105,6 @@ public struct AlphabetScrubber: View {
                     lastPicked = nil
                 })
         }
-        .frame(width: 34)
-        .padding(.vertical, 8)
-        #if os(iOS)
-        .sensoryFeedback(.selection, trigger: current)
-        #endif
     }
 
     @State private var lastPicked: String?
@@ -141,5 +157,16 @@ public struct UserAvatar: View {
     private var initials: String {
         let parts = (account?.userName ?? "?").split(separator: " ")
         return parts.prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
+    }
+}
+
+public enum ScrubberRule {
+    /// The A–Z strip is worth showing when there are more titles than fit
+    /// on screen at once (posters of `itemWidth` in `viewport`).
+    public static func needed(total: Int, viewport: CGSize, itemWidth: CGFloat, spacing: CGFloat) -> Bool {
+        guard viewport.width > 0, viewport.height > 0 else { return false }
+        let columns = max(Int((viewport.width + spacing) / (itemWidth + spacing)), 1)
+        let rows = max(Int(ceil(viewport.height / (itemWidth * 1.75 + spacing))), 1)
+        return total > columns * rows
     }
 }

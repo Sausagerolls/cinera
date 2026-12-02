@@ -55,8 +55,12 @@ struct LibraryView: View {
         .onChange(of: DownloadManager.shared.records.count) { _, _ in if Connectivity.shared.isOffline { browser.reload() } }
     }
 
+    @State private var viewport: CGSize = .zero
+
     private var showsScrubber: Bool {
-        browser.sort == .title && browser.ascending && !types.contains(.boxSet) && browser.total > 40
+        browser.sort == .title && browser.ascending && !types.contains(.boxSet) && browser.letters.count > 1
+            && ScrubberRule.needed(total: browser.total, viewport: viewport,
+                                   itemWidth: hSize == .regular ? 150 : 104, spacing: 14)
     }
 
     private var grid: some View {
@@ -122,9 +126,10 @@ struct LibraryView: View {
             }
         }
         .refreshable { browser.reload() }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .overlay(alignment: .trailing) {
             if showsScrubber {
-                AlphabetScrubber { letter in
+                AlphabetScrubber(letters: browser.letters) { letter in
                     browser.jump(to: letter) { id in withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .top) } }
                 }
                 .padding(.vertical, 12)

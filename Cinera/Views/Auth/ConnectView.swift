@@ -59,6 +59,7 @@ struct ConnectView: View {
                             .foregroundStyle(.red)
                             .multilineTextAlignment(.center)
                     }
+                    WatchDownloadsButton()
                 }
                 .padding(24)
                 .frame(maxWidth: 460)

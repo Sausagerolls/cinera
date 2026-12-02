@@ -26,6 +26,10 @@ public enum AppIdentity {
     }()
 
     @MainActor public static var deviceName: String {
+        #if DEBUG
+        // Test copies on public demo servers shouldn't send the real device name.
+        if UserDefaults.standard.string(forKey: "shotServer") != nil { return "Cinera Test" }
+        #endif
         #if canImport(UIKit)
         return UIDevice.current.name
         #else
@@ -103,6 +107,29 @@ public final class Session {
     public var accessToken: String? { current?.token }
 
     public var isAuthenticated: Bool { current != nil }
+
+    /// Signed out but watching what's downloaded (no server needed).
+    public private(set) var browsingDownloads = UserDefaults.standard.bool(forKey: "cinera.browsingDownloads")
+    /// The library (signed in, or downloads only) rather than the sign-in screen.
+    public var showsLibrary: Bool { isAuthenticated || browsingDownloads }
+
+    /// Watch downloads without signing in: the app runs offline.
+    public func browseDownloads() {
+        if !browsingDownloads {
+            UserDefaults.standard.set(Connectivity.shared.offlineMode, forKey: "cinera.offlineModeBefore")
+        }
+        browsingDownloads = true
+        UserDefaults.standard.set(true, forKey: "cinera.browsingDownloads")
+        Connectivity.shared.offlineMode = true
+    }
+
+    /// Back to the sign-in screen (or straight into the library once signed in).
+    public func stopBrowsingDownloads() {
+        guard browsingDownloads else { return }
+        browsingDownloads = false
+        UserDefaults.standard.set(false, forKey: "cinera.browsingDownloads")
+        Connectivity.shared.offlineMode = UserDefaults.standard.bool(forKey: "cinera.offlineModeBefore")
+    }
 
     public var client: JellyfinClient? {
         guard let c = current, let url = c.url else { return nil }
@@ -205,6 +232,8 @@ public final class Session {
 
     /// Makes an account the active one.
     public func activate(_ account: Account) {
+        stopBrowsingDownloads()
+        ServerConnection.shared.stop()
         current = account
         sessionExpired = false
         expiredAccount = nil
@@ -227,6 +256,7 @@ public final class Session {
         Task { try? await client.logout() }
         accounts.removeAll { $0.id == account.id }
         if current?.id == account.id {
+            ServerConnection.shared.stop()
             current = accounts.first
             LibraryStore.shared.reset()
         }

@@ -3,6 +3,7 @@ import CineraCore
 
 struct DownloadsView: View {
     @Environment(PlayerPresenter.self) private var presenter
+    @State private var showSettings = false
     private var dl: DownloadManager { DownloadManager.shared }
 
     var body: some View {
@@ -24,9 +25,9 @@ struct DownloadsView: View {
                             .padding(.vertical, 12)
                         }
                     } else {
-                        StorageSummary()
+                        DownloadStoragePanel { showSettings = true }
                             .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     }
 
                     Section {
@@ -60,6 +61,16 @@ struct DownloadsView: View {
                             }
                         }
                     }
+                    let failed = dl.failedDownloads
+                    if !failed.isEmpty {
+                        Section {
+                            ForEach(failed) { r in DownloadRow(record: r) }
+                        } header: {
+                            FailedDownloadsHeader()
+                        } footer: {
+                            Text("Server and network problems are retried automatically up to \(DownloadManager.maxRetries) times first.")
+                        }
+                    }
                     if !shows.isEmpty {
                         Section("TV Shows") {
                             ForEach(shows) { s in
@@ -72,7 +83,10 @@ struct DownloadsView: View {
                             .onDelete { idx in idx.map { shows[$0].id }.forEach(dl.deleteSeries) }
                         }
                     }
-                    let done = movies.filter { !$0.state.isActive }
+                    let done = movies.filter { r in
+                        if case .failed = r.state { return false }
+                        return !r.state.isActive
+                    }
                     if !done.isEmpty {
                         Section("Films") {
                             ForEach(done) { r in DownloadRow(record: r) }
@@ -85,6 +99,12 @@ struct DownloadsView: View {
                 .scrollContentBackground(.hidden)
         }
         .navigationTitle("Downloads")
+        .sheet(isPresented: $showSettings) {
+            NavigationStack {
+                DownloadSettingsView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showSettings = false } } }
+            }
+        }
         .toolbar {
             if dl.allPaused || !dl.activeDownloads.isEmpty {
                 Button {
@@ -132,9 +152,8 @@ struct DownloadRow: View {
     @Environment(PlayerPresenter.self) private var presenter
 
     var body: some View {
-        Button {
-            if record.isComplete { presenter.play(record.item) }
-        } label: {
+        // Opens the show (or film) page; play from there or with the swipe action.
+        NavigationLink(value: DownloadManager.shared.page(for: record)) {
             HStack(spacing: 14) {
                 ArtworkImage(record.item.isEpisode ? record.item.episodeStillURL(width: 400) : record.item.imageURL(.primary, width: 300),
                              maxPixel: 400)
@@ -152,6 +171,16 @@ struct DownloadRow: View {
             }
         }
         .buttonStyle(.plain)
+        .swipeActions(edge: .leading) {
+            if record.isComplete {
+                Button { presenter.play(record.item) } label: { Label("Play", systemImage: "play.fill") }.tint(Color.cineraAccent)
+            }
+        }
+        .contextMenu {
+            if record.isComplete {
+                Button { presenter.play(record.item) } label: { Label("Play", systemImage: "play.fill") }
+            }
+        }
         .swipeActions {
             Button(role: .destructive) { DownloadManager.shared.delete(record.id) } label: { Label("Delete", systemImage: "trash") }
             if case .failed = record.state {
@@ -175,8 +204,13 @@ struct DownloadRow: View {
                 .compactMap { $0 }.joined(separator: " · "))
                 .font(.caption2).foregroundStyle(.secondary)
         case .failed(let m):
-            Text(m).font(.caption2).foregroundStyle(.red).lineLimit(1)
-        case .queued: Text("Waiting…").font(.caption2).foregroundStyle(.secondary)
+            Text(m).font(.caption2).foregroundStyle(.red).lineLimit(2)
+        case .queued:
+            if let retry = DownloadStatusText.retrying(record) {
+                Text(retry).font(.caption2).foregroundStyle(.orange).lineLimit(2)
+            } else {
+                Text("Waiting…").font(.caption2).foregroundStyle(.secondary)
+            }
         case .preparing: Text("Preparing…").font(.caption2).foregroundStyle(.secondary)
         case .paused: Text("Paused").font(.caption2).foregroundStyle(.secondary)
         }

@@ -137,6 +137,50 @@ enum SelfTest {
         log("batch done")
     }
 
+    /// Downloads that fail (`-retryTest <itemId>` against the test server
+    /// answering 503 then 403).
+    static func runRetry(_ id: String) async {
+        log("retry start")
+        let dl = DownloadManager.shared
+        guard let client = Session.shared.client, let item = try? await client.item(id) else { log("FAIL no item"); return }
+        dl.download(item, quality: .original)
+        var seen: [String] = []
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .seconds(1))
+            guard let r = dl.record(for: id) else { break }
+            let line: String
+            if case .failed(let m) = r.state { line = "failed: \(m)" }
+            else if let s = DownloadStatusText.retrying(r) { line = s }
+            else { line = "\(r.state)" }
+            if seen.last != line { seen.append(line); log("state \(line)") }
+            if case .failed = r.state { break }
+        }
+        log(dl.failedDownloads.count == 1 ? "PASS failed after retries with reason" : "FAIL not failed")
+        if UserDefaults.standard.bool(forKey: "retryKeep") { log("retry done (kept)"); return }
+        dl.retryAllFailed()
+        try? await Task.sleep(for: .seconds(1))
+        if let r = dl.record(for: id) { log("after Retry All: \(r.state) retries reset=\(r.retryCount == nil)") }
+        dl.delete(id)
+        log("retry done")
+    }
+
+    /// Handoff: find the test device's playback and take it over (`-handoffTest YES`).
+    static func runHandoff() async {
+        log("handoff start")
+        for _ in 0..<12 {
+            await PlaybackHandoff.shared.refresh()
+            if PlaybackHandoff.shared.elsewhere.contains(where: { $0.deviceName == "TestB" }) { break }
+            try? await Task.sleep(for: .seconds(2))
+        }
+        let others = PlaybackHandoff.shared.elsewhere
+        log("elsewhere: \(others.map { "\($0.deviceName ?? "-"): \($0.nowPlayingItem?.displayName ?? "-") at \(Int(PlaybackHandoff.shared.position(of: $0)))s" })")
+        guard let b = others.first(where: { $0.deviceName == "TestB" }) else { log("FAIL TestB not listed"); return }
+        if let r = await PlaybackHandoff.shared.takeOver(b) {
+            log("PASS took over \(r.item.displayName) from \(Int(r.start))s")
+        } else { log("FAIL take over") }
+        log("handoff done")
+    }
+
     /// Playlists holding songs (`-audioTest YES`).
     static func runAudio() async {
         log("audio start")

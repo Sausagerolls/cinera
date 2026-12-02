@@ -72,10 +72,13 @@ public final class DeepLink {
            let match = session.accounts.first(where: { $0.userId == user && ($0.serverURL == server || ($0.serverId != nil && $0.serverId == serverId)) }) {
             session.switchTo(match)
         }
+        let fromDevice = info["deviceId"] as? String
         Task {
             guard let item = await resolve(id) else { return }
             pendingPlayStart = position.map { max(0, $0 - 3) }   // a moment of overlap
             pendingPlay = item
+            // Stop it on the device it came from.
+            if let fromDevice { await PlaybackHandoff.shared.stopOtherDevice(deviceId: fromDevice, itemId: id) }
         }
         return true
     }
@@ -134,7 +137,8 @@ public enum Handoff {
 
     static func userInfo(itemId: String, position: TimeInterval, account: Account) -> [String: Any] {
         var info: [String: Any] = ["itemId": itemId, "position": position,
-                                   "serverURL": account.serverURL, "userId": account.userId]
+                                   "serverURL": account.serverURL, "userId": account.userId,
+                                   "deviceId": AppIdentity.deviceId]
         if let id = account.serverId { info["serverId"] = id }
         return info
     }

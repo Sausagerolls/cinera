@@ -109,8 +109,10 @@ struct PlayerControls: View {
 
     private var settingsMenu: some View {
         Menu {
-            Button { showSyncPlay = true } label: {
-                Label(SyncPlayManager.shared.isActive ? "SyncPlay Group" : "SyncPlay\u{2026}", systemImage: "play.rectangle.on.rectangle")
+            if !Connectivity.shared.isOffline && controller.playMethod != .offline || SyncPlayManager.shared.isActive {
+                Button { showSyncPlay = true } label: {
+                    Label(SyncPlayManager.shared.isActive ? "SyncPlay Group" : "SyncPlay\u{2026}", systemImage: "play.rectangle.on.rectangle")
+                }
             }
             if controller.playMethod != .offline {
                 Menu {

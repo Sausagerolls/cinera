@@ -10,11 +10,9 @@ struct CineraMacApp: App {
         WindowGroup("Cinera", id: "main") {
             MacRootView()
                 .tint(Color.cineraAccent)
-                // Full screen: macOS draws the toolbar as a solid bar of its
-                // own, ignoring the transparent style and fade used in a
-                // window. Hide it until the pointer reaches the top (as Safari
-                // and TV do) so the artwork runs to the top edge.
-                .windowToolbarFullScreenVisibility(.onHover)
+                // Full screen keeps the title, sidebar button and toolbar
+                // controls (customise, SyncPlay, library filters) on screen.
+                .windowToolbarFullScreenVisibility(.visible)
                 .frame(minWidth: 960, minHeight: 620)
         }
         .defaultSize(width: 1360, height: 860)

@@ -456,7 +456,7 @@ struct PlayerToolsSheet: View {
                 } header: {
                     HStack { Text("Audio"); if !pro { ProBadge() } }
                 } footer: {
-                    Text("Night Mode evens out loud and quiet scenes. Audio and picture tools play through mpv.")
+                    Text("Dialogue Boost lifts voices. Night Mode turns down booming bass and lifts voices, so you can keep the volume low. Audio and picture tools play through mpv.")
                 }
                 Section {
                     slider("Brightness", proBinding($px.brightness))

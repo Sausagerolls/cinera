@@ -252,6 +252,8 @@ public struct JellyfinClient: Sendable {
         public var limit: Int?
         public var startIndex: Int?
         public var fields = ItemFields.list
+        /// Names only (no images or user data): for working out A–Z letters.
+        public var light = false
         public var ids: [String]?
         public var hasTrickplay: Bool?
         public var years: [Int] = []
@@ -300,6 +302,12 @@ public struct JellyfinClient: Sendable {
         case .watched: query["filters"] = "IsPlayed"
         case .favourites: query["filters"] = "IsFavorite"
         case .inProgress: query["filters"] = "IsResumable"
+        }
+        if q.light {
+            query["fields"] = "SortName"
+            query["enableImages"] = "false"
+            query["enableUserData"] = "false"
+            query["enableImageTypes"] = nil
         }
         var r: ItemsResponse = try await get("/Items", query)
         r.items = r.items.shotFiltered
@@ -672,8 +680,8 @@ public struct JellyfinClient: Sendable {
         return me.policy?.isAdministrator == true
     }
 
-    public func activeSessions() async throws -> [AdminSession] {
-        try await get("/Sessions", ["activeWithinSeconds": "960"])
+    public func activeSessions(within seconds: Int = 960) async throws -> [AdminSession] {
+        try await get("/Sessions", ["activeWithinSeconds": String(seconds)])
     }
 
     /// Pause, Unpause or Stop on another session.
@@ -750,7 +758,10 @@ public struct JellyfinClient: Sendable {
     }
 
     public func sessionCapabilities() async {
-        let body: [String: Any] = ["PlayableMediaTypes": ["Video"], "SupportedCommands": [], "SupportsMediaControl": false]
+        // Media control lets this user's other devices stop playback here
+        // when they take it over (handoff), and show a message.
+        let body: [String: Any] = ["PlayableMediaTypes": ["Video"], "SupportedCommands": ["DisplayMessage"],
+                                   "SupportsMediaControl": true]
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
         _ = try? await send(try request("POST", "/Sessions/Capabilities/Full", body: data))
     }

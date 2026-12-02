@@ -617,6 +617,7 @@ public struct AdminSession: Decodable, Sendable, Identifiable {
         public var playMethod: String?
     }
     public var id: String
+    public var userId: String?
     public var userName: String?
     public var client: String?
     public var deviceName: String?
@@ -624,6 +625,7 @@ public struct AdminSession: Decodable, Sendable, Identifiable {
     public var applicationVersion: String?
     public var remoteEndPoint: String?
     public var lastActivityDate: Date?
+    public var lastPlaybackCheckIn: Date?
     public var nowPlayingItem: BaseItem?
     public var playState: PlayState?
     public var transcodingInfo: TranscodingInfo?

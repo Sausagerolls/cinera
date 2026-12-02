@@ -52,6 +52,7 @@ public final class Connectivity {
         if !serverReachable {
             serverReachable = true
             Task { await OfflineProgressQueue.shared.flush(); await SubtitleUploads.shared.flush() }
+            ServerConnection.shared.start()
         }
     }
 

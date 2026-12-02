@@ -5,13 +5,19 @@ import CineraCore
 struct MacRootView: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage("mac.separatePlayerWindow") private var separateWindow = false
+    @State private var onboarding = Onboarding.isNeeded
     @State private var inline: PlayRequest?
 
     var body: some View {
         Group {
-            if Session.shared.isAuthenticated {
+            if onboarding {
+                OnboardingView(connect: { MacConnectView() }, done: { withAnimation { onboarding = false } })
+                    .frame(minWidth: 760, minHeight: 560)
+                    .transition(.opacity)
+            } else if Session.shared.showsLibrary {
                 ZStack {
                     MainWindow()
+                        .overlay(alignment: .bottom) { if Session.shared.browsingDownloads { SignedOutBanner().padding(.bottom, 16) } }
                     if let req = inline {
                         MacPlayerWindow(request: req) {
                             withAnimation(.easeInOut(duration: 0.25)) { inline = nil }
@@ -35,7 +41,8 @@ struct MacRootView: View {
                 MacConnectView()
             }
         }
-        .animation(.easeInOut(duration: 0.3), value: Session.shared.isAuthenticated)
+        .animation(.easeInOut(duration: 0.3), value: Session.shared.showsLibrary)
+        .modifier(HandoffNoticeModifier())
         .tint(Theme.shared.accent)   // read here so accent changes redraw live
         .environment(\.play, PlayAction { req in open(req) })
         .onOpenURL { DeepLink.shared.handle(url: $0) }
@@ -84,6 +91,14 @@ extension MacRootView {
                 SyncPlayManager.shared.debugPressPause()
             }
         }
+        if let id = d.string(forKey: "retryTest") {
+            try? await Task.sleep(for: .seconds(3))
+            await SelfTest.runRetry(id)
+        }
+        if d.bool(forKey: "handoffTest") {
+            try? await Task.sleep(for: .seconds(4))
+            await SelfTest.runHandoff()
+        }
         if d.bool(forKey: "audioTest") {
             try? await Task.sleep(for: .seconds(2))
             await SelfTest.runAudio()
@@ -99,6 +114,10 @@ extension MacRootView {
         if d.bool(forKey: "liveTest") {
             try? await Task.sleep(for: .seconds(2))
             await SelfTest.runLive()
+        }
+        if d.string(forKey: "shotFile") != nil {
+            try? await Task.sleep(for: .seconds(2))
+            open(PlayRequest(item: BaseItem(id: "cinera-localfile", name: "Banding test", type: .movie), startAt: 1))
         }
         if let id = d.string(forKey: "shotPlay") {
             try? await Task.sleep(for: .seconds(2))
@@ -368,6 +387,7 @@ struct MainWindow: View {
             case "films": selection = .films
             case "shows": selection = .shows
             case "history": selection = .history
+            case "downloads": selection = .downloads
             case "server":
                 await ServerAdmin.shared.checkAdmin()
                 selection = .server

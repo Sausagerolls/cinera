@@ -10,17 +10,22 @@ struct MacSettingsView: View {
         }
     }
 
+    /// Which pane is open (set before opening Settings to jump to one).
+    @AppStorage("mac.settingsTab") private var selectedTab = "general"
+
     private var tabs: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") { GeneralPane() }
-            Tab("Appearance", systemImage: "paintpalette") { AppearancePane() }
-            Tab("Accessibility", systemImage: "accessibility") { AccessibilityPane() }
-            Tab("Playback", systemImage: "play.rectangle") { PlaybackPane() }
-            Tab("Subtitles", systemImage: "captions.bubble") { SubtitlesPane() }
-            Tab("Downloads", systemImage: "arrow.down.circle") { DownloadsPane() }
-            Tab("Libraries", systemImage: "rectangle.stack") { LibrariesPane() }
-            Tab("Advanced", systemImage: "wrench.and.screwdriver") { AdvancedPane() }
-            Tab("Pro", systemImage: "star.circle") { ProPane() }
+        // Everyday settings first; look-and-feel, accessibility and the
+        // technical ones towards the end.
+        TabView(selection: $selectedTab) {
+            Tab("General", systemImage: "gearshape", value: "general") { GeneralPane() }
+            Tab("Libraries", systemImage: "rectangle.stack", value: "libraries") { LibrariesPane() }
+            Tab("Playback", systemImage: "play.rectangle", value: "playback") { PlaybackPane() }
+            Tab("Subtitles", systemImage: "captions.bubble", value: "subtitles") { SubtitlesPane() }
+            Tab("Downloads", systemImage: "arrow.down.circle", value: "downloads") { DownloadsPane() }
+            Tab("Appearance", systemImage: "paintpalette", value: "appearance") { AppearancePane() }
+            Tab("Accessibility", systemImage: "accessibility", value: "accessibility") { AccessibilityPane() }
+            Tab("Advanced", systemImage: "wrench.and.screwdriver", value: "advanced") { AdvancedPane() }
+            Tab("Pro", systemImage: "star.circle", value: "pro") { ProPane() }
         }
         .frame(width: 560)
         .scenePadding()

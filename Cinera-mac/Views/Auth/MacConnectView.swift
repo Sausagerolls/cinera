@@ -46,6 +46,7 @@ struct MacConnectView: View {
                     if let error {
                         Text(error).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                     }
+                    WatchDownloadsButton()
                 }
                 .padding(28)
                 .frame(width: 400)

@@ -7,6 +7,7 @@ struct MacLibraryView: View {
     let types: [ItemKind]
     @State private var browser: LibraryBrowser
     @AppStorage("mac.gridSize") private var gridSize: Double = 170
+    @State private var viewport: CGSize = .zero
     @AppStorage("mac.listMode") private var listMode = false
     @State private var scrollProxy: ScrollViewProxy?
     private let decades = [2020, 2010, 2000, 1990, 1980, 1970, 1960, 1950]
@@ -57,10 +58,12 @@ struct MacLibraryView: View {
         }
         .onAppear { scrollProxy = proxy }
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .overlay(alignment: .trailing) {
-            if let proxy = scrollProxy, browser.sort == .title && browser.ascending && !types.contains(.boxSet)
-                && !Connectivity.shared.isOffline && browser.total > 40 {
-                AlphabetScrubber { letter in
+            if let proxy = scrollProxy, browser.sort == .title && browser.ascending && !types.contains(.boxSet),
+               browser.letters.count > 1,
+               ScrubberRule.needed(total: browser.total, viewport: viewport, itemWidth: gridSize, spacing: 22) {
+                AlphabetScrubber(letters: browser.letters) { letter in
                     browser.jump(to: letter) { id in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .top) } }
                 }
                 .padding(.vertical, 24)

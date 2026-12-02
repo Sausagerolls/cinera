@@ -23,10 +23,6 @@ public final class SyncPlayManager {
     public private(set) var error: String?
     public var isActive: Bool { group != nil }
 
-    @ObservationIgnored private var socket: URLSessionWebSocketTask?
-    /// The server has spoken on the socket (it's registered for messages).
-    @ObservationIgnored private var socketReady = false
-    @ObservationIgnored private var keepAlive: Task<Void, Never>?
     @ObservationIgnored private weak var player: PlayerController?
     @ObservationIgnored private var watcher: Task<Void, Never>?
     /// Server clock minus ours, in seconds.
@@ -180,27 +176,13 @@ public final class SyncPlayManager {
     // MARK: Connection
 
     private func connect() async throws {
-        guard socket == nil else { return }
-        guard let client = Session.shared.client, let socketRequest = client.socketRequest else { throw JellyfinError.message("Not connected.") }
-        await client.sessionCapabilities()
+        guard let client = Session.shared.client else { throw JellyfinError.message("Not connected.") }
+        try await ServerConnection.shared.connect()
         await syncClock(client)
-        let task = URLSession.shared.webSocketTask(with: socketRequest)
-        socket = task
-        socketReady = false
-        task.resume()
-        receive(task)
-        // Wait for the server's first message, so group messages aren't lost.
-        for _ in 0..<30 where !socketReady { try? await Task.sleep(for: .milliseconds(100)) }
-        log(socketReady ? "socket open" : "socket open (no greeting yet)")
     }
 
-    private func disconnect() {
-        keepAlive?.cancel()
-        keepAlive = nil
-        socket?.cancel(with: .goingAway, reason: nil)
-        socket = nil
-        socketReady = false
-    }
+    /// The server connection stays open for handoff; nothing to close here.
+    private func disconnect() {}
 
     /// NTP-style offset from a few round trips; the quickest is most accurate.
     private func syncClock(_ client: JellyfinClient) async {
@@ -222,57 +204,11 @@ public final class SyncPlayManager {
 
     private var serverNow: Date { Date().addingTimeInterval(clockOffset) }
 
-    private func receive(_ task: URLSessionWebSocketTask) {
-        task.receive { [weak self] result in
-            Task { @MainActor in
-                guard let self, self.socket === task else { return }
-                switch result {
-                case .success(let message):
-                    if case .string(let text) = message { self.handle(text) }
-                    else if case .data(let d) = message, let text = String(data: d, encoding: .utf8) { self.handle(text) }
-                    self.receive(task)
-                case .failure(let e):
-                    self.log("socket closed: \(e.localizedDescription)")
-                    self.socket = nil
-                    if self.isActive {
-                        // Reconnect and carry on in the group.
-                        try? await Task.sleep(for: .seconds(2))
-                        try? await self.connect()
-                    }
-                }
-            }
-        }
-    }
-
-    private func send(_ obj: [String: Any]) {
-        guard let socket, let data = try? JSONSerialization.data(withJSONObject: obj),
-              let text = String(data: data, encoding: .utf8) else { return }
-        socket.send(.string(text)) { _ in }
-    }
-
     // MARK: Messages
 
-    private func handle(_ text: String) {
-        guard let obj = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
-              let type = obj["MessageType"] as? String else { return }
-        socketReady = true
-        switch type {
-        case "ForceKeepAlive":
-            let seconds = (obj["Data"] as? Double) ?? 60
-            keepAlive?.cancel()
-            keepAlive = Task { [weak self] in
-                while !Task.isCancelled {
-                    self?.send(["MessageType": "KeepAlive"])
-                    try? await Task.sleep(for: .seconds(max(seconds / 2, 5)))
-                }
-            }
-        case "SyncPlayCommand":
-            if let data = obj["Data"] as? [String: Any] { command(data) }
-        case "SyncPlayGroupUpdate":
-            if let data = obj["Data"] as? [String: Any] { update(data) }
-        default:
-            break
-        }
+    func handleSocket(type: String, obj: [String: Any]) {
+        guard let data = obj["Data"] as? [String: Any] else { return }
+        if type == "SyncPlayCommand" { command(data) } else { update(data) }
     }
 
     private func update(_ u: [String: Any]) {

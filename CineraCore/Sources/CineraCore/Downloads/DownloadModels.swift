@@ -113,6 +113,12 @@ public struct DownloadRecord: Codable, Sendable, Identifiable {
     /// Converted by the server while downloading (its reported size is
     /// the original file's, so it's ignored).
     public var isConverted: Bool? = nil
+    /// Automatic retries used after temporary failures (server or network).
+    public var retryCount: Int? = nil
+    /// When the next automatic retry is due (the download waits until then).
+    public var retryAt: Date? = nil
+    /// Why the last attempt failed, in plain words.
+    public var lastError: String? = nil
 
     public var seriesId: String? { item.seriesId }
     public var isComplete: Bool { state == .completed }

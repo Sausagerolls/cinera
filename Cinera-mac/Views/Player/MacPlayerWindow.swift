@@ -156,6 +156,30 @@ struct MacPlayerWindow: View {
             #endif
             await controller.start(at: request.startAt)
             #if DEBUG
+            if UserDefaults.standard.bool(forKey: "shotFullscreen") {
+                try? await Task.sleep(for: .seconds(5))
+                let w = window ?? NSApp.windows.first { $0.isVisible && $0.contentView != nil }
+                DebugLog.write("[SelfTest] full screen toggle on \(w == nil ? "no window" : "window")")
+                w?.toggleFullScreen(nil)
+            }
+            if let out = UserDefaults.standard.string(forKey: "shotMPVShot") {
+                try? await Task.sleep(for: .seconds(3))
+                controller.pause()
+                try? await Task.sleep(for: .seconds(1))
+                controller.mpv?.debugScreenshot(to: out)
+                DebugLog.write("[SelfTest] mpv screenshot \(out) deband=\(PlayerPreferences.shared.deband) hq=\(PlayerPreferences.shared.highQualityScaling)")
+            }
+            if UserDefaults.standard.bool(forKey: "shotAudioStats") {
+                try? await Task.sleep(for: .seconds(4))
+                var samples: [Double] = []
+                for _ in 0..<20 {
+                    try? await Task.sleep(for: .seconds(1))
+                    if let r = controller.debugAudioRMS(), r.isFinite { samples.append(r) }
+                }
+                let px = PlayerPreferences.shared
+                let avg = samples.isEmpty ? .nan : samples.reduce(0, +) / Double(samples.count)
+                DebugLog.write("[SelfTest] audio dialogue=\(px.dialogueBoost) night=\(px.nightMode) pro=\(ProStore.shared.isPro) mpv=\(controller.usesMPV) samples=\(samples.count) RMS \(String(format: "%.1f", avg)) dB min \(String(format: "%.1f", samples.min() ?? .nan)) max \(String(format: "%.1f", samples.max() ?? .nan))")
+            }
             if UserDefaults.standard.bool(forKey: "shotStalls") {
                 try? await Task.sleep(for: .seconds(6))
                 controller.debugSimulateStalls()
@@ -175,10 +199,20 @@ struct MacPlayerWindow: View {
             Task { await controller.stop() }
         }
         .onChange(of: controller.didFinish) { _, done in if done { close() } }
-        .sheet(isPresented: $showSubtitleSearch) { SubtitleSearchView(controller: controller) }
+        .sheet(isPresented: $showSubtitleSearch) { SubtitleSearchView(controller: controller).holdsPlayerControls() }
         .onExitCommand { if onClose != nil { close() } }
         .onChange(of: controller.item.id) { _, _ in if onClose == nil { window?.title = Fmt.title(controller.item) } }
         .onChange(of: controller.isPlaying) { _, playing in if !playing { reveal() } }
+        // Fill (zoom) for mpv: crop to the window instead of letterboxing.
+        .onChange(of: fill, initial: true) { _, f in controller.mpv?.setProperty("panscan", f ? "1.0" : "0.0") }
+        .onChange(of: controller.usesMPV) { _, _ in controller.mpv?.setProperty("panscan", fill ? "1.0" : "0.0") }
+        .onChange(of: PlayerOverlayState.shared.isBusy) { _, busy in if !busy { reveal() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+            PlayerOverlayState.shared.menus += 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+            PlayerOverlayState.shared.menus = max(PlayerOverlayState.shared.menus - 1, 0)
+        }
         // In-window player: traffic lights come and go with the controls.
         .onChange(of: controlsVisible) { _, shown in
             if onClose != nil, let window { MacWindowButtons.setVisible(shown, in: window) }
@@ -206,6 +240,9 @@ struct MacPlayerWindow: View {
             if UserDefaults.standard.bool(forKey: "shotKeepControls") { return }   // App Store screenshots
             #endif
             guard !Task.isCancelled, controller.isPlaying, !controller.isScrubbing else { return }
+            // A menu or popover is open (tracks, settings, tools, queue):
+            // keep the controls until it closes.
+            if PlayerOverlayState.shared.isBusy { return }
             withAnimation(.easeInOut(duration: 0.4)) { controlsVisible = false }
             NSCursor.setHiddenUntilMouseMoves(true)
         }
@@ -291,7 +328,7 @@ struct MacPlayerControls: View {
                         Image(systemName: controller.sleepTimer == .off ? "slider.horizontal.3" : "moon.zzz.fill")
                     }
                     .help("Adjustments & Playback Info")
-                    .popover(isPresented: $showTools, arrowEdge: .top) { MacPlayerTools(controller: controller) }
+                    .popover(isPresented: $showTools, arrowEdge: .top) { MacPlayerTools(controller: controller).holdsPlayerControls() }
                     if !controller.upcoming.isEmpty {
                         Button { showQueue.toggle() } label: { Image(systemName: "list.bullet.rectangle") }
                             .help("Up Next")
@@ -300,6 +337,7 @@ struct MacPlayerControls: View {
                                     showQueue = false
                                     controller.jump(to: item)
                                 }
+                                .holdsPlayerControls()
                             }
                     }
                     tracksMenu
@@ -399,7 +437,9 @@ struct MacPlayerTools: View {
         Form {
             Section("Playback") {
                 Toggle("Statistics over video", isOn: $c.showStats)
-                Button(SyncPlayManager.shared.isActive ? "SyncPlay Group\u{2026}" : "SyncPlay\u{2026}") { syncPlay = true }
+                if !Connectivity.shared.isOffline || SyncPlayManager.shared.isActive {
+                    Button(SyncPlayManager.shared.isActive ? "SyncPlay Group\u{2026}" : "SyncPlay\u{2026}") { syncPlay = true }
+                }
                 info("Method", (controller.playMethod?.label ?? "—") + (controller.usesMPV ? " · mpv" : ""))
                 if let src = controller.mediaSource {
                     info("Container", src.container?.uppercased() ?? "—")
@@ -434,7 +474,7 @@ struct MacPlayerTools: View {
             } header: {
                 HStack { Text("Audio & Picture"); if !pro { ProBadge() } }
             } footer: {
-                Text("These tools play through mpv.").foregroundStyle(.secondary)
+                Text("Dialogue boost lifts voices. Night mode turns down booming bass and lifts voices, so you can keep the volume low. These tools play through mpv.").foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -659,13 +699,70 @@ struct MacMPVSurface: NSViewRepresentable {
             layer?.backgroundColor = NSColor.black.cgColor
         }
         required init?(coder: NSCoder) { fatalError() }
+        private var lastSize: CGSize = .zero
+        private var observers: [NSObjectProtocol] = []
+        private var wakeObserver: NSObjectProtocol?
+
         override func layout() {
             super.layout()
-            engine?.layer.fit(to: bounds, scale: window?.backingScaleFactor ?? 2)
+            refit()
+        }
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            needsLayout = true
         }
         override func viewDidChangeBackingProperties() {
             super.viewDidChangeBackingProperties()
-            needsLayout = true
+            refit(force: true)
+        }
+
+        /// Sizes mpv's drawing surface to the view and has mpv redraw at it.
+        private func refit(force: Bool = false) {
+            guard let engine else { return }
+            let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            engine.layer.fit(to: bounds, scale: scale)
+            let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+            if force || size != lastSize {
+                lastSize = size
+                engine.redrawForResize()
+            }
+        }
+
+        /// Full screen, resizing, display changes and waking from sleep can
+        /// leave the surface at an old size: check again once things settle.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+            observers = []
+            wakeObserver = nil
+            guard let window else { return }
+            let names: [Notification.Name] = [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
+                                              NSWindow.didEndLiveResizeNotification, NSWindow.didChangeScreenNotification,
+                                              NSWindow.didChangeBackingPropertiesNotification, NSWindow.didResizeNotification]
+            for n in names {
+                observers.append(NotificationCenter.default.addObserver(forName: n, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.settle() }
+                })
+            }
+            observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.settle() }
+            })
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.settle() }
+            }
+        }
+
+        private func settle() {
+            refit(force: true)
+            for delay in [0.15, 0.5, 1.2] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.refit(force: true) }
+            }
+        }
+
+        deinit {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         }
     }
 
@@ -782,5 +879,23 @@ struct MacUpNextQueue: View {
             .frame(maxHeight: 420)
         }
         .frame(width: 380)
+    }
+}
+
+/// Whether a menu or popover is open over the player, so the controls stay.
+@MainActor
+@Observable
+final class PlayerOverlayState {
+    static let shared = PlayerOverlayState()
+    var menus = 0
+    var popovers = 0
+    var isBusy: Bool { menus > 0 || popovers > 0 }
+}
+
+extension View {
+    /// Keeps the player controls up while this popover content is shown.
+    func holdsPlayerControls() -> some View {
+        onAppear { PlayerOverlayState.shared.popovers += 1 }
+            .onDisappear { PlayerOverlayState.shared.popovers = max(PlayerOverlayState.shared.popovers - 1, 0) }
     }
 }

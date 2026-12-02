@@ -32,29 +32,34 @@ public struct WatchHistoryView: View {
     }
 
     public var body: some View {
-        List {
-            Section {
-                Picker("Show", selection: $filter) {
-                    ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .listRowBackground(Color.clear)
+        VStack(spacing: 0) {
+            Picker("Show", selection: $filter) {
+                ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 360)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
             if loading && items.isEmpty {
-                HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if shown.isEmpty {
                 ContentUnavailableView("Nothing Watched Yet", systemImage: "clock.arrow.circlepath",
-                                       description: Text(error ?? "Films and episodes you watch appear here."))
-                    .listRowBackground(Color.clear)
-            }
-            ForEach(days, id: \.day) { group in
-                Section(Self.dayTitle(group.day)) {
-                    ForEach(group.items) { item in row(item) }
+                                       description: Text(Connectivity.shared.isOffline
+                                                         ? "History comes from your server. Connect to see it."
+                                                         : (error ?? "Films and episodes you watch appear here.")))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(days, id: \.day) { group in
+                        Section(Self.dayTitle(group.day)) {
+                            ForEach(group.items) { item in row(item) }
+                        }
+                    }
                 }
+                .scrollContentBackground(.hidden)
             }
         }
-        .scrollContentBackground(.hidden)
         .navigationTitle("History")
         .task(id: LibraryStore.shared.userDataRevision) { await load() }
         .refreshable { await load() }

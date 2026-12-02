@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(AppKit) && !canImport(UIKit)
+import AppKit
+#endif
 
 public struct PrimaryButton: View {
     let title: String
@@ -46,22 +49,32 @@ public struct PressScaleStyle: ButtonStyle {
     }
 }
 
-/// The app mark: a play symbol inside a glowing film frame.
+/// The app's icon (the one the user picked), for sign-in, setup, Pro
+/// and Settings.
 public struct AppGlyph: View {
     var size: CGFloat = 64
     public init(size: CGFloat = 64) { self.size = size }
     public var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                .fill(LinearGradient(colors: [Color.cineraAccent, Color.cineraAccent.opacity(0.55)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-            Image(systemName: "play.fill")
-                .font(.system(size: size * 0.42, weight: .black))
-                .foregroundStyle(Color.onCineraAccent)
-                .offset(x: size * 0.03)
-        }
-        .frame(width: size, height: size)
-        .shadow(color: Color.cineraAccent.opacity(0.45), radius: size * 0.3)
+        icon
+            .frame(width: size, height: size)
+            .shadow(color: .black.opacity(0.35), radius: size * 0.12, y: size * 0.04)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        #if canImport(UIKit)
+        Image(AppIconChoice.saved.previewAsset, bundle: .main)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+        #else
+        // The Dock icon already has the Mac icon shape.
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .scaleEffect(1.2)   // Mac icons carry a transparent margin
+        #endif
     }
 }
 

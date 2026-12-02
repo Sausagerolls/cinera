@@ -1,6 +1,7 @@
 import Foundation
 import QuartzCore
 import Metal
+import ImageIO
 import Libmpv
 #if canImport(UIKit)
 import UIKit
@@ -155,6 +156,55 @@ public final class MPVEngine: @unchecked Sendable {
     public func setSubtitleDelay(_ s: Double) { setDouble("sub-delay", s) }
     public func setAudioDelay(_ s: Double) { setDouble("audio-delay", s) }
 
+    #if DEBUG
+    /// Test hook: saves what mpv draws (after scaling and debanding).
+    public func debugScreenshot(to path: String) {
+        guard let mpv else { return }
+        // screenshot-raw: mpv returns the pixels (bgr0) of what it draws.
+        let words = ["screenshot-raw", "window"]
+        var args: [UnsafePointer<CChar>?] = words.map { UnsafePointer(strdup($0)) } + [nil]
+        defer { for p in args where p != nil { free(UnsafeMutablePointer(mutating: p)) } }
+        var result = mpv_node()
+        guard mpv_command_ret(mpv, &args, &result) >= 0 else { DebugLog.write("[SelfTest] screenshot-raw failed"); return }
+        defer { mpv_free_node_contents(&result) }
+        guard result.format == MPV_FORMAT_NODE_MAP, let list = result.u.list?.pointee else { return }
+        var w = 0, h = 0, stride = 0
+        var bytes: Data?
+        for i in 0..<Int(list.num) {
+            let key = String(cString: list.keys[i]!)
+            let v = list.values[i]
+            switch key {
+            case "w": w = Int(v.u.int64)
+            case "h": h = Int(v.u.int64)
+            case "stride": stride = Int(v.u.int64)
+            case "data": if let ba = v.u.ba?.pointee { bytes = Data(bytes: ba.data, count: ba.size) }
+            default: break
+            }
+        }
+        guard let bytes, w > 0, h > 0,
+              let provider = CGDataProvider(data: bytes as CFData),
+              let img = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
+                                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+              let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, img, nil)
+        CGImageDestinationFinalize(dest)
+    }
+    #endif
+
+    /// After the view or display changes size: makes mpv redraw at the new
+    /// drawable size now, even while paused (it otherwise keeps drawing at
+    /// the old size until the next frame, pinned to the top-left).
+    public func redrawForResize() {
+        guard let mpv else { return }
+        var zoom = 0.0
+        mpv_get_property(mpv, "video-zoom", MPV_FORMAT_DOUBLE, &zoom)
+        var nudged = zoom + 0.000001
+        mpv_set_property(mpv, "video-zoom", MPV_FORMAT_DOUBLE, &nudged)
+        mpv_set_property(mpv, "video-zoom", MPV_FORMAT_DOUBLE, &zoom)
+    }
+
     /// Sets any mpv property from a string (runtime-changeable options).
     public func setProperty(_ name: String, _ value: String) {
         guard let mpv else { return }
@@ -234,7 +284,10 @@ public final class MPVEngine: @unchecked Sendable {
                 case MPV_EVENT_LOG_MESSAGE:
                     #if DEBUG
                     if let m = UnsafePointer<mpv_event_log_message>(OpaquePointer(event.pointee.data))?.pointee {
-                        print("[mpv] \(String(cString: m.prefix)): \(String(cString: m.text))", terminator: "")
+                        let line = "[mpv] \(String(cString: m.prefix)): \(String(cString: m.text))"
+                        print(line, terminator: "")
+                        let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                        DispatchQueue.main.async { DebugLog.write(text) }
                     }
                     #endif
                 case MPV_EVENT_SHUTDOWN:

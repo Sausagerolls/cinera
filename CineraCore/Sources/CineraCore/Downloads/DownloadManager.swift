@@ -12,7 +12,17 @@ import Observation
 public final class DownloadManager {
     public static let shared = DownloadManager()
 
-    public private(set) var records: [String: DownloadRecord] = [:]
+    public private(set) var records: [String: DownloadRecord] = [:] {
+        didSet {
+            #if DEBUG
+            guard UserDefaults.standard.bool(forKey: "dl.traceStates") else { return }
+            for (id, r) in records where oldValue[id]?.state != r.state {
+                let caller = Thread.callStackSymbols.dropFirst(1).prefix(4).map { $0.split(separator: " ").dropFirst(3).prefix(1).joined() }
+                DebugLog.write("[Download] trace \(id.prefix(6)) \(String(describing: oldValue[id]?.state)) -> \(r.state) via \(caller)")
+            }
+            #endif
+        }
+    }
     /// Series and season metadata, for browsing downloads offline.
     public private(set) var containers: [String: BaseItem] = [:]
     public private(set) var rules: [String: SyncRule] = [:]
@@ -208,7 +218,7 @@ public final class DownloadManager {
     }
 
     private static var manifestURL: URL { appDirectory.appendingPathComponent("manifest.json") }
-    private static func resumeURL(_ id: String) -> URL { appDirectory.appendingPathComponent("\(id).resume") }
+    nonisolated static func resumeURL(_ id: String) -> URL { appDirectory.appendingPathComponent("\(id).resume") }
 
     /// Only Smart Sync while charging on Wi-Fi (Pro).
     public var syncOnlyWhenCharging: Bool {
@@ -258,6 +268,7 @@ public final class DownloadManager {
                 if self.allPaused { self.suspendRunning(reason: "all paused") }
                 self.enforceLimit()
                 self.pump()
+                self.scheduleRetryWake()
                 if !self.activeDownloads.isEmpty { self.startWatchdog() }
             }
         }
@@ -368,6 +379,38 @@ public final class DownloadManager {
         visibleRecords.filter { $0.seriesId == id }.sorted {
             ($0.item.parentIndexNumber ?? 0, $0.item.indexNumber ?? 0) < ($1.item.parentIndexNumber ?? 0, $1.item.indexNumber ?? 0)
         }
+    }
+
+    /// Finished downloads that can play in this folder set (for "Watch Downloads").
+    public var playableCount: Int { records.values.filter { $0.isComplete && belongs($0) }.count }
+
+    /// The page a download belongs on: its show for an episode, the film itself otherwise.
+    public func page(for r: DownloadRecord) -> BaseItem {
+        guard r.item.isEpisode, let sid = r.item.seriesId else { return r.item }
+        return containers[sid] ?? BaseItem(id: sid, name: r.item.seriesName, type: .series)
+    }
+
+    /// Downloaded episodes of a show not watched yet (for the badge offline).
+    public func unwatchedDownloadedCount(forSeries id: String) -> Int {
+        episodes(forSeries: id).filter { r in
+            r.isComplete && !(watchState[r.id]?.played ?? r.item.isPlayed)
+        }.count
+    }
+
+    /// Bytes per second across all running downloads (0 when idle).
+    public private(set) var currentSpeed: Double = 0
+    @ObservationIgnored private var speedSample: (date: Date, bytes: Int64)?
+
+    private func sampleSpeed() {
+        let now = Date()
+        let total = records.values.filter { $0.state == .downloading }.reduce(Int64(0)) { $0 + $1.bytesWritten }
+        guard let last = speedSample else { speedSample = (now, total); return }
+        let dt = now.timeIntervalSince(last.date)
+        guard dt >= 1 else { return }
+        let delta = max(Double(total - last.bytes), 0)
+        // Smooth it so the figure doesn't jump around.
+        currentSpeed = currentSpeed == 0 ? delta / dt : currentSpeed * 0.6 + (delta / dt) * 0.4
+        speedSample = (now, total)
     }
 
     public func downloadedCount(forSeries id: String) -> Int {
@@ -701,8 +744,76 @@ public final class DownloadManager {
         save()
     }
 
+    // MARK: Failures and retries
+
+    /// Retries before a download is left failed (temporary problems only).
+    public static let maxRetries = 3
+    /// Waits before each automatic retry.
+    static var retryDelays: [TimeInterval] {
+        #if DEBUG
+        // Test hook: short waits (`-dl.testRetryDelays YES`).
+        if UserDefaults.standard.bool(forKey: "dl.testRetryDelays") { return [2, 3, 4] }
+        #endif
+        return [30, 120, 600]
+    }
+    @ObservationIgnored private var retryTimer: Task<Void, Never>?
+
+    /// A failed attempt: temporary problems (server or network) retry on
+    /// their own a few times, waiting longer each time; the rest stop with
+    /// the reason shown.
+    func fail(_ id: String, _ f: DownloadFailure) {
+        guard records[id] != nil else { return }
+        records[id]?.lastError = f.message
+        let used = records[id]?.retryCount ?? 0
+        if f.isTemporary && used < Self.maxRetries {
+            let delay = Self.retryDelays[min(used, Self.retryDelays.count - 1)]
+            records[id]?.retryCount = used + 1
+            records[id]?.retryAt = Date().addingTimeInterval(delay)
+            records[id]?.state = .queued
+            DebugLog.write("[Download] \(id) failed (\(f.message)); retry \(used + 1) of \(Self.maxRetries) in \(Int(delay))s")
+            scheduleRetryWake()
+        } else {
+            records[id]?.retryAt = nil
+            records[id]?.state = .failed(f.message)
+            DebugLog.write("[Download] \(id) failed: \(f.message)\(f.isTemporary ? " (out of retries)" : "")")
+        }
+    }
+
+    /// Wakes the queue when the earliest waiting retry is due.
+    private func scheduleRetryWake() {
+        retryTimer?.cancel()
+        guard let next = records.values.compactMap({ $0.state == .queued ? $0.retryAt : nil }).min() else { return }
+        retryTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(next.timeIntervalSinceNow, 1)))
+            guard !Task.isCancelled, let self else { return }
+            self.pump()
+            self.scheduleRetryWake()
+        }
+    }
+
+    /// Waiting for an automatic retry: when, and which attempt.
+    public func retryInfo(_ r: DownloadRecord) -> (at: Date, attempt: Int)? {
+        guard r.state == .queued, let at = r.retryAt, at > Date() else { return nil }
+        return (at, r.retryCount ?? 1)
+    }
+
+    /// Signed in (again): start anything that was waiting for the server.
+    public func resumeQueue() {
+        pump()
+        scheduleRetryWake()
+    }
+
+    public var failedDownloads: [DownloadRecord] { records.values.filter(isFailed).sorted { $0.addedAt < $1.addedAt } }
+
+    /// Starts every failed download again (fresh automatic retries too).
+    public func retryAllFailed() {
+        for r in failedDownloads { retry(r.id) }
+    }
+
     public func retry(_ id: String) {
         guard records[id] != nil else { return }
+        records[id]?.retryCount = nil
+        records[id]?.retryAt = nil
         if records[id]?.state == .paused, tasks[id]?.state == .suspended {
             // Back into the queue; pump continues it when there's a slot.
             records[id]?.state = .queued
@@ -829,7 +940,9 @@ public final class DownloadManager {
         guard !Connectivity.shared.offlineMode, !allPaused else { return }
         let running = records.values.filter { $0.state == .preparing || $0.state == .downloading }.count
         guard running < maxConcurrent else { return }
-        let next = records.values.filter { $0.state == .queued }.sorted { $0.addedAt < $1.addedAt }
+        let now = Date()
+        let next = records.values.filter { $0.state == .queued && ($0.retryAt ?? .distantPast) <= now }
+            .sorted { $0.addedAt < $1.addedAt }
         var held: Set<String> = []
         var committed = committedBytes
         var slots = maxConcurrent - running
@@ -885,6 +998,12 @@ public final class DownloadManager {
         }
         do {
             let (url, ext, expected) = try await resolveSource(record, client: client)
+            // Paused, deleted, failed or rescheduled while the server was
+            // being asked: an older start mustn't override that.
+            guard records[id]?.state == .preparing, tasks[id] == nil else {
+                DebugLog.write("[Download] \(id) start abandoned (state \(String(describing: records[id]?.state)), task \(tasks[id] != nil))")
+                return
+            }
             var req = URLRequest(url: url)
             req.setValue(client.authHeader, forHTTPHeaderField: "Authorization")
             req.allowsCellularAccess = allowCellular
@@ -903,7 +1022,12 @@ public final class DownloadManager {
             save()
             await fetchExtras(id: id, client: client)
         } catch {
-            records[id]?.state = .failed(error.localizedDescription)
+            let failure: DownloadFailure
+            if case JellyfinError.http(let code)? = error as? JellyfinError { failure = .http(code) }
+            else if case JellyfinError.unauthorized? = error as? JellyfinError { failure = .http(401) }
+            else if let j = error as? JellyfinError { failure = .other(j.localizedDescription) }
+            else { failure = .from(error as NSError) }
+            fail(id, failure)
             save()
             pump()
         }
@@ -963,7 +1087,10 @@ public final class DownloadManager {
                                       isForced: s.isForced ?? false, fileName: name))
         }
         records[id]?.subtitles = subs
-        records[id]?.segments = (try? await client.mediaSegments(id)) ?? []
+        // Await first, then write: writing into `records` across an await
+        // would put back a stale copy (e.g. undo a retry being scheduled).
+        let segs = (try? await client.mediaSegments(id)) ?? []
+        records[id]?.segments = segs
 
         var art: [String: String] = [:]
         for type in [ImageType.primary, .backdrop, .logo, .thumb] {
@@ -1101,9 +1228,10 @@ public final class DownloadManager {
         records[id]?.bytesWritten = written
         records[id]?.bytesExpected = total
         records[id]?.progress = total > 0 ? min(Double(written) / Double(total), 0.99) : 0
+        sampleSpeed()
     }
 
-    fileprivate func finished(id: String, staged: URL?, status: Int, error: String?) {
+    fileprivate func finished(id: String, staged: URL?, status: Int, error: String?, failure: DownloadFailure? = nil) {
         tasks[id] = nil
         startedAt[id] = nil
         usingForeground.remove(id)
@@ -1123,13 +1251,13 @@ public final class DownloadManager {
                 records[id]?.progress = 1
                 records[id]?.state = .completed
             } catch {
-                records[id]?.state = .failed(error.localizedDescription)
+                fail(id, DownloadFailure.from(error as NSError))
             }
         } else if let staged {
             try? FileManager.default.removeItem(at: staged)
-            records[id]?.state = .failed(status == 403 ? "Your Jellyfin account isn't allowed to download (403)." : "Server error \(status)")
+            fail(id, DownloadFailure.http(status))
         } else if records[id]?.state != .paused && records[id]?.state != .queued {
-            records[id]?.state = .failed(error ?? "Download failed")
+            fail(id, failure ?? .other(error ?? "Download failed"))
         }
         save()
         pump()
@@ -1175,10 +1303,15 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let id = task.taskDescription else { return }
-        if (error as NSError).code == NSURLErrorCancelled { return }
-        let message = error.localizedDescription
+        let ns = error as NSError
+        if ns.code == NSURLErrorCancelled { return }
+        // Keep what's downloaded so a retry carries on from there.
+        if let data = ns.userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
+            try? data.write(to: DownloadManager.resumeURL(id))
+        }
+        let failure = DownloadFailure.from(ns)
         Task { @MainActor in
-            DownloadManager.shared.finished(id: id, staged: nil, status: 0, error: message)
+            DownloadManager.shared.finished(id: id, staged: nil, status: 0, error: failure.message, failure: failure)
         }
     }
 
@@ -1237,5 +1370,61 @@ public actor OfflineProgressQueue {
 
     private func persist() {
         try? JSONEncoder().encode(pending).write(to: url, options: .atomic)
+    }
+}
+
+/// Why a download failed, in plain words, and whether trying again could help.
+enum DownloadFailure {
+    case http(Int)
+    case network(Int)
+    case noSpace
+    case other(String)
+
+    static func from(_ e: NSError) -> DownloadFailure {
+        if e.domain == NSCocoaErrorDomain && (e.code == NSFileWriteOutOfSpaceError) { return .noSpace }
+        if e.domain == NSPOSIXErrorDomain && e.code == 28 { return .noSpace }   // ENOSPC
+        if e.domain == NSURLErrorDomain {
+            if e.code == NSURLErrorCannotWriteToFile || e.code == NSURLErrorCannotCreateFile { return .noSpace }
+            return .network(e.code)
+        }
+        return .other(e.localizedDescription)
+    }
+
+    /// Server hiccups and dropped connections can work next time; being
+    /// refused, a missing file or a full disk can't.
+    var isTemporary: Bool {
+        switch self {
+        case .http(let s): return s >= 500 || s == 408 || s == 429
+        case .network(let c):
+            return ![NSURLErrorUserAuthenticationRequired, NSURLErrorNoPermissionsToReadFile,
+                     NSURLErrorFileDoesNotExist, NSURLErrorBadURL, NSURLErrorUnsupportedURL].contains(c)
+        case .noSpace, .other: return false
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .http(401): return "Your sign-in has expired. Sign in again, then retry."
+        case .http(403): return "Your Jellyfin account isn't allowed to download."
+        case .http(404): return "The file isn't on your server any more."
+        case .http(429): return "Your server is busy. Too many requests."
+        case .http(let s) where s >= 500: return "Your server had a problem (error \(s))."
+        case .http(let s): return "Your server refused the download (error \(s))."
+        case .noSpace: return "Not enough free space on this device."
+        case .network(let c):
+            switch c {
+            case NSURLErrorNotConnectedToInternet: return "No internet connection."
+            case NSURLErrorNetworkConnectionLost: return "The connection dropped."
+            case NSURLErrorTimedOut: return "Your server stopped responding."
+            case NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+                return "Couldn't reach your server."
+            case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted,
+                 NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateHasUnknownRoot:
+                return "A secure connection to your server couldn't be made."
+            case NSURLErrorInternationalRoamingOff, NSURLErrorDataNotAllowed: return "Mobile data isn't allowed for downloads."
+            default: return "The download was interrupted (network error \(c))."
+            }
+        case .other(let m): return m
+        }
     }
 }

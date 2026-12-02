@@ -10,13 +10,23 @@ struct MacHomeView: View {
     private var layout: HomeLayout { HomeLayout.shared }
     private var dl: DownloadManager { DownloadManager.shared }
 
+    private var elsewhereRow: some View {
+        ElsewhereRow(cardWidth: 300) { item, start in play(item, from: start) }
+            .padding(.horizontal, 20)
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 34) {
                 if Connectivity.shared.isOffline {
                     offline
                 } else {
-                    ForEach(layout.sections.filter(\.enabled)) { row($0) }
+                    let sections = layout.sections.filter(\.enabled)
+                    if sections.first?.kind != .featured { elsewhereRow }
+                    ForEach(sections) { s in
+                        row(s)
+                        if s.kind == .featured && s.id == sections.first?.id { elsewhereRow }
+                    }
                     if library.isLoading && library.homeLoadedAt == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 120)
                     }
@@ -36,10 +46,12 @@ struct MacHomeView: View {
         .navigationTitle("Home")
         .toolbar {
             ToolbarItemGroup {
-                Button { syncPlay = true } label: {
-                    Image(systemName: SyncPlayManager.shared.isActive ? "play.rectangle.on.rectangle.fill" : "play.rectangle.on.rectangle")
+                if !Connectivity.shared.isOffline {
+                    Button { syncPlay = true } label: {
+                        Image(systemName: SyncPlayManager.shared.isActive ? "play.rectangle.on.rectangle.fill" : "play.rectangle.on.rectangle")
+                    }
+                    .help("SyncPlay: watch with others on your server")
                 }
-                .help("SyncPlay: watch with others on your server")
                 Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }
                     .help("Customise Home")
             }
