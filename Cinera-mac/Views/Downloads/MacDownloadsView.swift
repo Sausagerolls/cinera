@@ -94,6 +94,7 @@ struct MacDownloadRow: View {
     var body: some View {
         HStack(spacing: 14) {
             ArtworkImage(record.item.isEpisode ? record.item.episodeStillURL(width: 400) : record.item.imageURL(.primary, width: 300), maxPixel: 400)
+                .spoilerBlur(record.item)
                 .frame(width: record.item.isEpisode ? 96 : 40, height: record.item.isEpisode ? 54 : 60)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 2) {
@@ -134,7 +135,7 @@ struct MacDownloadRow: View {
         .contentShape(Rectangle())
         .overlay {
             // Click anywhere but the buttons: open the show (or film) page.
-            NavigationLink(value: DownloadManager.shared.page(for: record)) { Color.clear }
+            NavigationLink(value: record.item) { Color.clear }
                 .buttonStyle(.plain)
                 .padding(.trailing, 110)
         }

@@ -25,9 +25,16 @@ struct DownloadsView: View {
                             .padding(.vertical, 12)
                         }
                     } else {
-                        DownloadStoragePanel { showSettings = true }
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        // In a section header, not a row: a list row treats a tap
+                        // anywhere as a tap on its first control (the space picker).
+                        Section {
+                        } header: {
+                            DownloadStoragePanel { showSettings = true }
+                                .textCase(nil)
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, -4)
+                                .padding(.vertical, 4)
+                        }
                     }
 
                     Section {
@@ -153,10 +160,12 @@ struct DownloadRow: View {
 
     var body: some View {
         // Opens the show (or film) page; play from there or with the swipe action.
-        NavigationLink(value: DownloadManager.shared.page(for: record)) {
+        // An episode opens its show's page with the episode's panel open.
+        NavigationLink(value: record.item) {
             HStack(spacing: 14) {
                 ArtworkImage(record.item.isEpisode ? record.item.episodeStillURL(width: 400) : record.item.imageURL(.primary, width: 300),
                              maxPixel: 400)
+                    .spoilerBlur(record.item)
                     .frame(width: record.item.isEpisode ? 112 : 56, height: record.item.isEpisode ? 63 : 84)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {

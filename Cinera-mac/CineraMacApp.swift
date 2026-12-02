@@ -10,9 +10,6 @@ struct CineraMacApp: App {
         WindowGroup("Cinera", id: "main") {
             MacRootView()
                 .tint(Color.cineraAccent)
-                // Full screen keeps the title, sidebar button and toolbar
-                // controls (customise, SyncPlay, library filters) on screen.
-                .windowToolbarFullScreenVisibility(.visible)
                 .frame(minWidth: 960, minHeight: 620)
         }
         .defaultSize(width: 1360, height: 860)

@@ -1,4 +1,5 @@
 import ActivityKit
+import BackgroundTasks
 import CineraCore
 import UIKit
 
@@ -19,6 +20,32 @@ final class DownloadActivityController {
             if !newValue { shared.endNow() }
         }
     }
+
+    /// iOS 26: ask iOS to keep Cinera running until the batch finishes.
+    static let keepRunningKey = "dl.keepRunning"
+    static var keepRunning: Bool {
+        get { UserDefaults.standard.object(forKey: keepRunningKey) as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: keepRunningKey)
+            if !newValue, #available(iOS 26.0, *) { shared.continued.end(success: false) }
+        }
+    }
+    static var canKeepRunning: Bool {
+        if #available(iOS 26.0, *) { return true } else { return false }
+    }
+    /// The continued-processing task (typed loosely for iOS 18).
+    private var continuedBox: AnyObject?
+
+    @available(iOS 26.0, *)
+    private var continued: DownloadContinuedTask {
+        if let c = continuedBox as? DownloadContinuedTask { return c }
+        let c = DownloadContinuedTask()
+        continuedBox = c
+        return c
+    }
+
+    /// Run a check now (e.g. the background session just woke the app).
+    func refresh() { tick() }
 
     private var activity: Activity<DownloadActivityAttributes>?
     /// Titles in the current batch (so finished ones still count towards the bar).
@@ -49,6 +76,7 @@ final class DownloadActivityController {
         for r in active { batch.insert(r.id) }
         let records = batch.compactMap { dl.record(for: $0) }.filter { !Self.failed($0) }
         batch = Set(records.map(\.id))
+        if #available(iOS 26.0, *) { updateContinued(records: records, active: !active.isEmpty, paused: dl.allPaused) }
 
         guard let activity else {
             if active.isEmpty { batch = []; return }
@@ -91,6 +119,18 @@ final class DownloadActivityController {
         Task { await activity.update(.init(state: state, staleDate: nil)) }
     }
 
+    @available(iOS 26.0, *)
+    private func updateContinued(records: [DownloadRecord], active: Bool, paused: Bool) {
+        let c = continued
+        guard !records.isEmpty else { c.end(success: true); return }
+        let state = Self.state(for: records, paused: paused)
+        if !c.isActive, !state.finished, active, Self.keepRunning,
+           UIApplication.shared.applicationState == .active {
+            c.begin(state)
+        }
+        c.update(state)
+    }
+
     private func endNow() {
         guard let activity else { return }
         Task { await activity.end(nil, dismissalPolicy: .immediate) }
@@ -129,5 +169,99 @@ final class DownloadActivityController {
                      progress: expected > 0 ? min(Double(written) / Double(expected), 1) : 0,
                      detail: "\(written.byteString) of \(expected.byteString)",
                      paused: allPaused, finished: remaining.isEmpty)
+    }
+}
+
+/// iOS 26 continued-processing task for a download batch. It keeps Cinera
+/// running after the user leaves it, so progress, artwork, subtitles and
+/// the Live Activity stay up to date. iOS shows its own progress for the
+/// task and can stop it at any time (or the user can); the downloads
+/// themselves carry on in the background session either way.
+@available(iOS 26.0, *)
+@MainActor
+final class DownloadContinuedTask {
+    static let prefix = "com.giantmushroom.cinera.downloads."
+    private static let units: Int64 = 1000
+
+    private var task: BGContinuedProcessingTask?
+    private var submittedId: String?
+    /// iOS refused or stopped the task: don't ask again until this batch ends.
+    private var givenUp = false
+    private var shownTitle: (String, String)?
+
+    var isActive: Bool { submittedId != nil || givenUp }
+
+    func begin(_ state: DownloadActivityAttributes.ContentState) {
+        let id = Self.prefix + UUID().uuidString
+        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { [weak self] t in
+            MainActor.assumeIsolated {
+                guard let task = t as? BGContinuedProcessingTask, let self, self.submittedId == id else {
+                    t.setTaskCompleted(success: false); return
+                }
+                self.attach(task)
+            }
+        }
+        guard registered else {
+            DebugLog.write("[ContinuedTask] couldn't register \(id)")
+            givenUp = true
+            return
+        }
+        let (title, subtitle) = Self.text(for: state)
+        let req = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: subtitle)
+        req.strategy = .fail
+        do {
+            try BGTaskScheduler.shared.submit(req)
+            submittedId = id
+            shownTitle = (title, subtitle)
+            DebugLog.write("[ContinuedTask] submitted")
+        } catch {
+            DebugLog.write("[ContinuedTask] submit failed: \(error)")
+            givenUp = true
+        }
+    }
+
+    private func attach(_ t: BGContinuedProcessingTask) {
+        task = t
+        t.progress.totalUnitCount = Self.units
+        t.expirationHandler = { [weak self] in
+            Task { @MainActor in
+                DebugLog.write("[ContinuedTask] expired")
+                self?.task?.setTaskCompleted(success: false)
+                self?.task = nil
+                self?.givenUp = true
+            }
+        }
+        DownloadActivityController.shared.refresh()
+    }
+
+    func update(_ state: DownloadActivityAttributes.ContentState) {
+        guard let task else { return }
+        if state.finished { end(success: true); return }
+        task.progress.completedUnitCount = Int64(state.progress * Double(Self.units))
+        let text = Self.text(for: state)
+        if shownTitle?.0 != text.0 || shownTitle?.1 != text.1 {
+            task.updateTitle(text.0, subtitle: text.1)
+            shownTitle = text
+        }
+    }
+
+    /// The batch finished or was cleared: stop the task and reset.
+    func end(success: Bool) {
+        if let task {
+            if success { task.progress.completedUnitCount = Self.units }
+            task.setTaskCompleted(success: success)
+            DebugLog.write("[ContinuedTask] ended (success: \(success))")
+        }
+        task = nil
+        submittedId = nil
+        givenUp = false
+        shownTitle = nil
+    }
+
+    private static func text(for s: DownloadActivityAttributes.ContentState) -> (String, String) {
+        let title = s.paused ? "Downloads Paused"
+            : s.remaining == 1 ? "Downloading 1 title" : "Downloading \(s.remaining) titles"
+        let subtitle = [s.title, s.subtitle].compactMap { $0 }.joined(separator: " \u{00B7} ")
+        return (title, subtitle)
     }
 }

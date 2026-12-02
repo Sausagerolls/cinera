@@ -67,6 +67,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      completionHandler: @escaping () -> Void) {
         MainActor.assumeIsolated {
             DownloadManager.shared.backgroundCompletionHandler = completionHandler
+            DownloadActivityController.shared.refresh()
         }
     }
 

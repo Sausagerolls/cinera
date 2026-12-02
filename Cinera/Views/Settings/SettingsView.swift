@@ -337,6 +337,7 @@ enum LanguageList {
 
 struct DownloadSettingsView: View {
     @AppStorage(DownloadActivityController.enabledKey) private var liveActivity = true
+    @AppStorage(DownloadActivityController.keepRunningKey) private var keepRunning = true
 
     var body: some View {
         @Bindable var dl = DownloadManager.shared
@@ -354,6 +355,13 @@ struct DownloadSettingsView: View {
                     Text("Shows download progress on the Lock Screen and in the Dynamic Island.")
                 }
                 .onChange(of: liveActivity) { _, on in DownloadActivityController.isEnabled = on }
+                if DownloadActivityController.canKeepRunning {
+                    Toggle(isOn: $keepRunning) {
+                        Text("Keep Cinera Running")
+                        Text("Asks iOS to let Cinera keep working until a batch of downloads finishes, so progress, artwork and subtitles stay up to date. iOS shows its own progress for this and may stop it early; downloads carry on either way.")
+                    }
+                    .onChange(of: keepRunning) { _, on in DownloadActivityController.keepRunning = on }
+                }
             } footer: {
                 Text("Downloads continue in the background, even when Cinera is closed.")
             }

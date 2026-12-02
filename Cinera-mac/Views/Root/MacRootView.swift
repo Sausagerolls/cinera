@@ -29,6 +29,10 @@ struct MacRootView: View {
                     }
                 }
                 .toolbar(inline == nil ? .automatic : .hidden, for: .windowToolbar)
+                // Full screen keeps the title, sidebar button and toolbar
+                // controls on screen, except while a video plays: then the
+                // bar would sit over the picture.
+                .windowToolbarFullScreenVisibility(inline == nil ? .visible : .onHover)
                 .onChange(of: inline?.nonce) { _, n in
                     guard n != nil else { MacWindowButtons.restore(); return }
                     for delay in [0.05, 0.3, 0.8] {
