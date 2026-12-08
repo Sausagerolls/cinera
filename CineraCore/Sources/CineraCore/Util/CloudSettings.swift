@@ -18,6 +18,7 @@ public final class CloudSettings {
         "cinera.appearance", "cinera.colorVision",
         // Subtitle style and theme (Pro)
         "px.subFont", "px.subColour", "px.subBackdrop", "px.subPosition", "px.subBold", "px.trueBlack",
+        "cinera.sidebarLayout",
     ]
 
     public static var isEnabled: Bool {
@@ -114,6 +115,7 @@ public final class CloudSettings {
         LibraryVisibility.shared.reload()
         Theme.shared.reload()
         DisplayPreferences.shared.reload()
+        SidebarLayout.shared.reload()
         PlayerPreferences.shared.reloadSynced()
         if let q = DownloadQuality(rawValue: defaults.integer(forKey: "dl.quality")), q != DownloadManager.shared.defaultQuality {
             DownloadManager.shared.defaultQuality = q

@@ -3,6 +3,8 @@ import CineraCore
 
 struct MacConnectView: View {
     var adding = false
+    /// A server already chosen (e.g. found during setup): go straight to sign-in.
+    var preset: String? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var serverText = ""
     @State private var server: URL?
@@ -66,6 +68,12 @@ struct MacConnectView: View {
             }
         }
         .onDisappear { qcTask?.cancel() }
+        .task {
+            if let preset, server == nil {
+                serverText = preset
+                await connect()
+            }
+        }
         .task {
             searching = true
             found = await ServerDiscovery.discover()

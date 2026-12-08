@@ -11,7 +11,7 @@ struct MacRootView: View {
     var body: some View {
         Group {
             if onboarding {
-                OnboardingView(connect: { MacConnectView() }, done: { withAnimation { onboarding = false } })
+                OnboardingView(connect: { MacConnectView(preset: $0) }, done: { withAnimation { onboarding = false } })
                     .frame(minWidth: 760, minHeight: 560)
                     .transition(.opacity)
             } else if Session.shared.showsLibrary {
@@ -94,6 +94,10 @@ extension MacRootView {
                 try? await Task.sleep(for: .seconds(after))
                 SyncPlayManager.shared.debugPressPause()
             }
+        }
+        if let id = d.string(forKey: "watchQueueTest") {
+            try? await Task.sleep(for: .seconds(3))
+            await SelfTest.runWatchQueue(id)
         }
         if let id = d.string(forKey: "retryTest") {
             try? await Task.sleep(for: .seconds(3))
@@ -254,6 +258,7 @@ enum SidebarItem: Hashable {
 }
 
 struct MainWindow: View {
+    @State private var customisingSidebar = false
     @State private var selection: SidebarItem? = .home
     @State private var path = NavigationPath()
 
@@ -268,6 +273,53 @@ struct MainWindow: View {
     @FocusState private var searchFocused: Bool
     private var library: LibraryStore { LibraryStore.shared }
 
+    @ViewBuilder
+    private func macSidebarEntry(_ e: SidebarEntry) -> some View {
+        let offline = Connectivity.shared.isOffline
+        switch e {
+        case .home: SidebarRow("Home", "house", .home, reselecting, shortcut: "1")
+        case .films: SidebarRow("Films", "film", .films, reselecting, shortcut: "2")
+        case .shows: SidebarRow("TV Shows", "tv", .shows, reselecting, shortcut: "3")
+        case .liveTV:
+            if LiveTVStore.shared.isAvailable && !offline {
+                SidebarRow("Live TV", "dot.radiowaves.left.and.right", .liveTV, reselecting)
+            }
+        case .collections: SidebarRow("Collections", "square.stack", .collections, reselecting, shortcut: "4")
+        case .playlists: SidebarRow("Playlists", "music.note.list", .playlists, reselecting, shortcut: "5")
+        case .watchlist: SidebarRow("Watchlist", "bookmark", .watchlist, reselecting, shortcut: "6")
+        case .history: SidebarRow("History", "clock.arrow.circlepath", .history, reselecting)
+        case .downloads:
+            SidebarRow("Downloads", "arrow.down.circle", .downloads, reselecting, shortcut: "7",
+                       badge: DownloadManager.shared.activeDownloads.count)
+        case .stats: SidebarRow("Stats", "chart.bar.xaxis", .stats, reselecting, shortcut: "8")
+        case .server:
+            if ServerAdmin.shared.isAdmin && !offline {
+                SidebarRow("Server", "server.rack", .server, reselecting)
+            }
+        case .libraries:
+            if !library.visibleLibraries.isEmpty && !offline {
+                Text("Libraries")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
+                ForEach(library.visibleLibraries) { lib in
+                    SidebarRow(lib.displayName, lib.libraryKind.icon, .library(lib.id), reselecting)
+                }
+            }
+        case .search: EmptyView()   // the search field sits above the list on the Mac
+        case .downloadWidget: SidebarDownloadWidget { reselecting.wrappedValue = .downloads }
+        case .storageWidget: SidebarStorageWidget { reselecting.wrappedValue = .downloads }
+        case .elsewhereWidget: if !offline { SidebarElsewhereWidget() }
+        case .upNextWidget: SidebarUpNextWidget()
+        case .liveTVWidget:
+            if LiveTVStore.shared.isAvailable && !offline { SidebarLiveTVWidget { reselecting.wrappedValue = .liveTV } }
+        case .serverWidget:
+            if ServerAdmin.shared.isAdmin && !offline { SidebarServerWidget { reselecting.wrappedValue = .server } }
+        }
+    }
+
     var body: some View {
         NavigationSplitView {
             // Custom sidebar: the system list highlight always uses the
@@ -279,38 +331,28 @@ struct MainWindow: View {
                 .padding(.bottom, 4)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    SidebarRow("Home", "house", .home, reselecting, shortcut: "1")
-                    SidebarRow("Films", "film", .films, reselecting, shortcut: "2")
-                    SidebarRow("TV Shows", "tv", .shows, reselecting, shortcut: "3")
-                    if LiveTVStore.shared.isAvailable && !Connectivity.shared.isOffline {
-                        SidebarRow("Live TV", "dot.radiowaves.left.and.right", .liveTV, reselecting)
-                    }
-                    SidebarRow("Collections", "square.stack", .collections, reselecting, shortcut: "4")
-                    SidebarRow("Playlists", "music.note.list", .playlists, reselecting, shortcut: "5")
-                    SidebarRow("Watchlist", "bookmark", .watchlist, reselecting, shortcut: "6")
-                    SidebarRow("History", "clock.arrow.circlepath", .history, reselecting)
-                    SidebarRow("Downloads", "arrow.down.circle", .downloads, reselecting, shortcut: "7",
-                               badge: DownloadManager.shared.activeDownloads.count)
-                    SidebarRow("Stats", "chart.bar.xaxis", .stats, reselecting, shortcut: "8")
-                    if ServerAdmin.shared.isAdmin && !Connectivity.shared.isOffline {
-                        SidebarRow("Server", "server.rack", .server, reselecting)
-                    }
-                    if !library.visibleLibraries.isEmpty && !Connectivity.shared.isOffline {
-                        Text("Libraries")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .padding(.top, 14)
-                            .padding(.bottom, 4)
-                        ForEach(library.visibleLibraries) { lib in
-                            SidebarRow(lib.displayName, lib.libraryKind.icon, .library(lib.id), reselecting)
-                        }
-                    }
+                    // In the user's order; hidden ones left out (Settings > Appearance,
+                    // or right-click the sidebar).
+                    ForEach(SidebarLayout.shared.visible) { entry in macSidebarEntry(entry) }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
             }
             .scrollIndicators(.never)
+            .contextMenu {
+                Button("Customise Sidebar\u{2026}") { customisingSidebar = true }
+            }
+            #if DEBUG
+            .task { if UserDefaults.standard.bool(forKey: "shotCustomiseSidebar") { try? await Task.sleep(for: .seconds(3)); customisingSidebar = true } }
+            #endif
+            .sheet(isPresented: $customisingSidebar) {
+                NavigationStack {
+                    SidebarCustomizer(available: SidebarEntry.allCases.filter { $0 != .search })
+                        .navigationTitle("Customise Sidebar")
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { customisingSidebar = false } } }
+                }
+                .frame(width: 400, height: 560)
+            }
             .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
             .safeAreaInset(edge: .bottom) { SidebarFooter() }
         } detail: {
@@ -392,6 +434,7 @@ struct MainWindow: View {
             case "shows": selection = .shows
             case "history": selection = .history
             case "downloads": selection = .downloads
+            case "playlists": selection = .playlists
             case "server":
                 await ServerAdmin.shared.checkAdmin()
                 selection = .server

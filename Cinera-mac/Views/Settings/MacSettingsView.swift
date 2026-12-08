@@ -37,6 +37,8 @@ private struct GeneralPane: View {
     @AppStorage(CloudServerSync.enabledKey) private var cloudSync = true
     @AppStorage(CloudSettings.enabledKey) private var cloudSettings = true
     @State private var adding = false
+    @State private var pinFor: Account?
+    @State private var pinSettingsFor: Account?
     @State private var confirm = false
     @State private var paywall = false
     var body: some View {
@@ -58,7 +60,14 @@ private struct GeneralPane: View {
                             Text(a.displayServer).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if a.id != s.current?.id { Button("Switch") { s.switchTo(a) } }
+                        Button { pinSettingsFor = a } label: {
+                            Image(systemName: ProfileLock.shared.hasPin(a) ? "lock.fill" : "lock.open")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(ProfileLock.shared.hasPin(a) ? "Change or remove this user's PIN" : "Set a PIN for this user")
+                        if a.id != s.current?.id {
+                            Button("Switch") { if ProfileLock.shared.hasPin(a) { pinFor = a } else { s.switchTo(a) } }
+                        }
                         Button(role: .destructive) { s.remove(a) } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless)
                             .help("Remove account")
@@ -87,6 +96,8 @@ private struct GeneralPane: View {
             Section("More from Giant Mushroom") { BoleraPromoRow() }
         }
         .formStyle(.grouped)
+        .sheet(item: $pinFor) { a in ProfilePinPrompt(account: a) { Session.shared.switchTo(a) } }
+        .sheet(item: $pinSettingsFor) { a in ProfilePinSettings(account: a) }
         .confirmationDialog("Sign out?", isPresented: $confirm) {
             Button("Sign Out", role: .destructive) { s.signOut() }
         } message: { Text("Downloads stay on this Mac.") }
@@ -98,9 +109,15 @@ private struct GeneralPane: View {
 private struct AppearancePane: View {
     @State private var iconChoice = AppIconChoice.saved
     @State private var paywall = false
+    @State private var sidebar = false
     var body: some View {
         let theme = Theme.shared
         Form {
+            Section("Sidebar") {
+                LabeledContent("Order and items") {
+                    Button("Customise\u{2026}") { sidebar = true }
+                }
+            }
             Section {
                 Picker("Appearance", selection: Binding(get: { theme.appearance }, set: { theme.appearance = $0 })) {
                     ForEach(AppearanceMode.allCases) { Text($0.label).tag($0) }
@@ -161,6 +178,14 @@ private struct AppearancePane: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $sidebar) {
+            NavigationStack {
+                SidebarCustomizer(available: SidebarEntry.allCases.filter { $0 != .search })
+                    .navigationTitle("Customise Sidebar")
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sidebar = false } } }
+            }
+            .frame(width: 400, height: 560)
+        }
         .sheet(isPresented: $paywall) { MacPaywall() }
     }
 }
@@ -318,7 +343,15 @@ private struct DownloadsPane: View {
             Section("Smart Sync") {
                 Toggle("Only while plugged in and not on a metered network", isOn: $dl.syncOnlyWhenCharging)
                     .disabled(!ProStore.shared.isPro)
-                if dl.rules.isEmpty { Text("No shows are set to sync automatically.").foregroundStyle(.secondary) }
+                if dl.rules.isEmpty && dl.playlistRules.isEmpty { Text("No shows or playlists are set to sync automatically.").foregroundStyle(.secondary) }
+                ForEach(Array(dl.playlistRules.values)) { r in
+                    HStack {
+                        Image(systemName: "music.note.list").foregroundStyle(Color.cineraAccent)
+                        VStack(alignment: .leading) { Text(r.name); Text(r.summary).font(.caption).foregroundStyle(.secondary) }
+                        Spacer()
+                        Button("Stop") { dl.removePlaylistRule(r.playlistId) }
+                    }
+                }
                 ForEach(Array(dl.rules.values)) { r in
                     HStack {
                         VStack(alignment: .leading) { Text(r.seriesName); Text(r.summary).font(.caption).foregroundStyle(.secondary) }

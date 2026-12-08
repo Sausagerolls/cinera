@@ -619,6 +619,9 @@ struct PlaylistsView: View {
 struct PlaylistDetailView: View {
     let playlist: BaseItem
     @State private var items: [BaseItem] = []
+    @State private var summary = ""
+    @State private var downloading = false
+    @State private var paywall = false
     @State private var name: String?
     @State private var renaming = false
     @State private var confirmDelete = false
@@ -631,7 +634,7 @@ struct PlaylistDetailView: View {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(name ?? playlist.displayName).font(.system(size: 30, weight: .bold, design: .serif))
-                    Text(PlaylistSummary.text(items))
+                    Text(summary)
                         .font(.footnote).foregroundStyle(.secondary)
                     HStack(spacing: 12) {
                         PrimaryButton(title: "Play", icon: "play.fill") { presenter.play(queue: items) }
@@ -642,40 +645,11 @@ struct PlaylistDetailView: View {
                 .listRowBackground(Color.clear)
             }
             Section {
+                // One view per entry so the list can build rows lazily.
                 ForEach(Array(items.enumerated()), id: \.element.playlistItemId) { i, item in
-                    if item.isAudio {
-                        AudioEntryRow(item: item)
-                            .contextMenu {
-                                Button(role: .destructive) { Task { await store.remove([item], from: playlist) } } label: {
-                                    Label("Remove from Playlist", systemImage: "minus.circle")
-                                }
-                            }
-                    } else {
-                    Button { presenter.play(queue: items, at: i) } label: {
-                        HStack(spacing: 12) {
-                            ArtworkImage(item.isEpisode ? item.episodeStillURL(width: 400) : item.imageURL(.thumb, width: 400), maxPixel: 400)
-                                .spoilerBlur(item)
-                                .frame(width: 112, height: 63)
-                                .clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(alignment: .bottom) { if let p = item.progress { WatchProgressBar(p).padding(4) } }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(Fmt.title(item)).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                Text(Fmt.subtitle(item) ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            Spacer()
-                            if item.isPlayed { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cineraAccent).font(.caption) }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        NavigationLink(value: item) { Label("Details", systemImage: "info.circle") }
-                        ItemMenu(item: item)
-                        Button(role: .destructive) { Task { await store.remove([item], from: playlist) } } label: {
-                            Label("Remove from Playlist", systemImage: "minus.circle")
-                        }
-                    }
-                    }
+                    PlaylistEntryRow(item: item,
+                                     play: { presenter.play(queue: items, at: i) },
+                                     remove: { Task { await store.remove([item], from: playlist) } })
                 }
                 .onDelete { offsets in
                     let gone = offsets.map { items[$0] }
@@ -695,6 +669,13 @@ struct PlaylistDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !Connectivity.shared.isOffline {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { downloading = true } label: {
+                        Image(systemName: DownloadManager.shared.playlistRules[playlist.id] != nil
+                              ? "arrow.triangle.2.circlepath.circle.fill" : "arrow.down.circle")
+                    }
+                    .accessibilityLabel("Download playlist")
+                }
                 ToolbarItem(placement: .topBarTrailing) { EditButton() }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -706,11 +687,54 @@ struct PlaylistDetailView: View {
             }
         }
         .sheet(isPresented: $renaming) { RenamePlaylistSheet(playlist: playlist) { name = $0 } }
+        .sheet(isPresented: $downloading) {
+            PlaylistDownloadSheet(playlist: playlist) { downloading = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { paywall = true } }
+        }
+        .sheet(isPresented: $paywall) { PaywallView() }
         .confirmationDialog("Delete \(name ?? playlist.displayName)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Playlist", role: .destructive) {
                 Task { await store.delete(playlist); dismiss() }
             }
         } message: { Text("The titles stay in your library.") }
         .task(id: store.revision) { items = (try? await Session.shared.client?.playlistItems(playlist.id)) ?? items }
+        .onChange(of: items, initial: true) { _, list in summary = PlaylistSummary.text(list) }
+    }
+}
+
+private struct PlaylistEntryRow: View {
+    let item: BaseItem
+    let play: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        if item.isAudio {
+            AudioEntryRow(item: item)
+                .contextMenu {
+                    Button(role: .destructive, action: remove) { Label("Remove from Playlist", systemImage: "minus.circle") }
+                }
+        } else {
+            Button(action: play) {
+                HStack(spacing: 12) {
+                    ArtworkImage(item.isEpisode ? item.episodeStillURL(width: 400) : item.imageURL(.thumb, width: 400), maxPixel: 400)
+                        .spoilerBlur(item)
+                        .frame(width: 112, height: 63)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(alignment: .bottom) { if let p = item.progress { WatchProgressBar(p).padding(4) } }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Fmt.title(item)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(Fmt.subtitle(item) ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    if item.isPlayed { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cineraAccent).font(.caption) }
+                }
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                NavigationLink(value: item) { Label("Details", systemImage: "info.circle") }
+                ItemMenu(item: item)
+                Button(role: .destructive, action: remove) { Label("Remove from Playlist", systemImage: "minus.circle") }
+            }
+        }
     }
 }

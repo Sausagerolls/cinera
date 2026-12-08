@@ -70,6 +70,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor private static var watchingVolumes = false
     @MainActor private static var statsTimer: Timer?
+    @MainActor private static var rulesTimer: Timer?
 
     func applicationDidResignActive(_ notification: Notification) {
         Task { @MainActor in ParentalControls.shared.lock() }
@@ -79,6 +80,13 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             DownloadManager.shared.refreshFolders()
             Task { await WatchStats.shared.refreshIfNeeded() }
+            // Sync rules: also checked when the server says items were added;
+            // this catches anything missed while the connection was down.
+            if Self.rulesTimer == nil {
+                Self.rulesTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { _ in
+                    Task { @MainActor in await DownloadManager.shared.applyRules() }
+                }
+            }
             if Self.statsTimer == nil {
                 Self.statsTimer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { _ in
                     Task { @MainActor in await WatchStats.shared.refreshIfNeeded() }

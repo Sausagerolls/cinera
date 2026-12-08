@@ -202,7 +202,21 @@ struct MacPlayerWindow: View {
         .sheet(isPresented: $showSubtitleSearch) { SubtitleSearchView(controller: controller).holdsPlayerControls() }
         .onExitCommand { if onClose != nil { close() } }
         .onChange(of: controller.item.id) { _, _ in if onClose == nil { window?.title = Fmt.title(controller.item) } }
-        .onChange(of: controller.isPlaying) { _, playing in if !playing { reveal() } }
+        // Paused: show the controls. Playing again (e.g. headphones back in):
+        // start the timer that hides them.
+        .onChange(of: controller.isPlaying) { _, _ in reveal() }
+        // macOS rebuilds the title bar on entering or leaving full screen.
+        .onChange(of: isFullScreen) { _, _ in
+            guard onClose != nil else { return }
+            for delay in [0.05, 0.4, 1.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    if let window {
+                        MacWindowButtons.show(in: window)
+                        MacWindowButtons.setVisible(controlsVisible, in: window)
+                    }
+                }
+            }
+        }
         // Fill (zoom) for mpv: crop to the window instead of letterboxing.
         .onChange(of: fill, initial: true) { _, f in controller.mpv?.setProperty("panscan", f ? "1.0" : "0.0") }
         .onChange(of: controller.usesMPV) { _, _ in controller.mpv?.setProperty("panscan", fill ? "1.0" : "0.0") }
@@ -801,11 +815,17 @@ struct PlayerIconButtonStyle: ButtonStyle {
 enum MacWindowButtons {
     /// Title-bar views hidden while the in-window player shows, to restore.
     nonisolated(unsafe) private static var hidden: [NSView] = []
+    /// The window's own setting, to put back after the player.
+    nonisolated(unsafe) private static var wasTransparent: Bool?
 
     /// Shows only the traffic lights over the video: unhides the title bar
     /// that holds them, but hides everything else in it (sidebar button,
     /// page title, toolbar items).
     @MainActor static func show(in window: NSWindow) {
+        // No title-bar background over the video: in full screen macOS
+        // otherwise slides down a thick grey bar with the traffic lights.
+        if wasTransparent == nil { wasTransparent = window.titlebarAppearsTransparent }
+        window.titlebarAppearsTransparent = true
         let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
             .compactMap { window.standardWindowButton($0) }
         guard let bar = buttons.first?.superview else { return }
@@ -837,6 +857,8 @@ enum MacWindowButtons {
         hidden.forEach { $0.isHidden = false }
         hidden.removeAll()
         if let w = NSApp.keyWindow ?? NSApp.mainWindow {
+            if let was = wasTransparent { w.titlebarAppearsTransparent = was }
+            wasTransparent = nil
             [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
                 .compactMap { w.standardWindowButton($0) }.forEach { $0.alphaValue = 1 }
         }

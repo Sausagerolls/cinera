@@ -4,6 +4,9 @@ import CineraCore
 struct DownloadsView: View {
     @Environment(PlayerPresenter.self) private var presenter
     @State private var showSettings = false
+    @State private var editingPlaylist: BaseItem?
+    @State private var editingShow: BaseItem?
+    @State private var paywall = false
     private var dl: DownloadManager { DownloadManager.shared }
 
     var body: some View {
@@ -50,6 +53,32 @@ struct DownloadsView: View {
                                 .foregroundStyle(.orange)
                         } else {
                             Text("Extra downloads wait their turn, paused where they got to. Downloads that would go over the maximum space wait until there's room.")
+                        }
+                    }
+
+                    let monitored = MonitoredSource.all
+                    if !monitored.isEmpty {
+                        Section {
+                            ForEach(monitored) { m in
+                                NavigationLink(value: m.item) { MonitoredSourceRow(m) }
+                                    .swipeActions {
+                                        Button("Stop", role: .destructive) { m.stop() }
+                                    }
+                                    .contextMenu {
+                                        Button {
+                                            if case .playlist = m { editingPlaylist = m.item } else { editingShow = m.item }
+                                        } label: { Label("Download Settings", systemImage: "slider.horizontal.3") }
+                                        Button { Task { await dl.applyRules() } } label: { Label("Check Now", systemImage: "arrow.clockwise") }
+                                        Button(role: .destructive) { m.stop() } label: { Label("Stop Syncing", systemImage: "xmark.circle") }
+                                    }
+                            }
+                        } header: {
+                            Text("Monitored")
+                        } footer: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                MonitoredHeader()
+                                Text("New episodes and playlist items download automatically. Stopping keeps what's already downloaded.")
+                            }
                         }
                     }
 
@@ -106,6 +135,11 @@ struct DownloadsView: View {
                 .scrollContentBackground(.hidden)
         }
         .navigationTitle("Downloads")
+        .sheet(item: $editingPlaylist) { p in
+            PlaylistDownloadSheet(playlist: p) { editingPlaylist = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { paywall = true } }
+        }
+        .sheet(isPresented: $paywall) { PaywallView() }
+        .sheet(item: $editingShow) { s in ShowSyncSettingsSheet(series: s) }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 DownloadSettingsView()
@@ -384,5 +418,22 @@ private struct SharedRow: View {
             Image(systemName: "play.circle").foregroundStyle(Color.cineraAccent)
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// A show's download settings from the Downloads page (loads its seasons first).
+struct ShowSyncSettingsSheet: View {
+    let series: BaseItem
+    @State private var seasons: [BaseItem]?
+
+    var body: some View {
+        Group {
+            if let seasons {
+                SyncSheet(series: series, seasons: seasons, config: SyncSheetConfig(preselectedSeasons: []))
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task { seasons = (try? await Session.shared.client?.seasons(seriesId: series.id)) ?? [] }
     }
 }

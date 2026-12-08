@@ -114,6 +114,12 @@ public final class ServerConnection {
             SyncPlayManager.shared.handleSocket(type: type, obj: obj)
         case "Playstate", "GeneralCommand":
             PlaybackHandoff.shared.handleSocket(type: type, obj: obj)
+        case "LibraryChanged":
+            // New items on the server: sync rules may want them.
+            let data = obj["Data"] as? [String: Any]
+            let added = (data?["ItemsAdded"] as? [Any])?.count ?? 0
+            LibraryStore.shared.noteLibraryChanged()
+            if added > 0 { DownloadManager.shared.applyRulesSoon(reason: "\(added) items added on server") }
         default:
             break
         }

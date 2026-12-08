@@ -147,10 +147,65 @@ public final class ShareClient {
             guard code == 200 else { state = .failed("The Mac answered \(code)."); return }
             library = try JellyfinCoding.decoder.decode(MediaShare.Library.self, from: data)
             state = .connected(name: library?.name ?? name)
+            startWatchSync()
             DebugLog.write("[Share] loaded \(library?.titles.count ?? 0) titles from '\(name)'")
         } catch {
             DebugLog.write("[Share] library load failed: \(error.localizedDescription)")
             state = .failed(error.localizedDescription)
+        }
+    }
+
+    // MARK: Watch history
+
+    @ObservationIgnored private var watchLoop: Task<Void, Never>?
+    @ObservationIgnored private var watchSoon: Task<Void, Never>?
+
+    /// Swaps watch history with the Mac now and every two minutes while connected.
+    private func startWatchSync() {
+        guard watchLoop == nil else { return }
+        watchLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.isConnected else { break }
+                await self.syncWatch()
+                try? await Task.sleep(for: .seconds(120))
+            }
+            self?.watchLoop = nil
+        }
+    }
+
+    /// After playback stops: share it shortly (one sync for several changes).
+    public func syncWatchSoon() {
+        guard isConnected else { return }
+        watchSoon?.cancel()
+        watchSoon = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            await self?.syncWatch()
+        }
+    }
+
+    /// Sends this device's recent watch history to the Mac and takes back
+    /// anything newer there. Only between devices with the same Jellyfin user.
+    public func syncWatch() async {
+        guard isConnected, let base, let key = MediaShare.key, let me = Session.shared.current else { return }
+        let payload = WatchSyncPayload(userId: me.userId, serverId: me.serverId, entries: WatchLedger.shared.recent())
+        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601
+        var req = URLRequest(url: base.appendingPathComponent("v1/watch"))
+        req.httpMethod = "POST"
+        req.setValue(key, forHTTPHeaderField: MediaShare.keyHeader)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? e.encode(payload)
+        do {
+            let (data, resp) = try await session.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 409 { DebugLog.write("[WatchSync] the Mac is signed in as a different user; not sharing"); return }
+            guard code == 200 else { DebugLog.write("[WatchSync] Mac answered \(code)"); return }
+            let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+            let theirs = try d.decode(WatchSyncPayload.self, from: data)
+            guard theirs.userId == me.userId else { return }
+            await WatchLedger.shared.merge(theirs.entries, from: macName ?? "the Mac")
+        } catch {
+            DebugLog.write("[WatchSync] failed: \(error.localizedDescription)")
         }
     }
 

@@ -8,6 +8,8 @@ public struct AccountSwitcherView: View {
     let addUser: () -> Void
 
     public init(addUser: @escaping () -> Void) { self.addUser = addUser }
+    @State private var pinFor: Account?
+    @State private var pinSettingsFor: Account?
     private var session: Session { Session.shared }
     private var locked: Bool { ParentalControls.shared.isLocked }
 
@@ -47,6 +49,13 @@ public struct AccountSwitcherView: View {
                 .padding(20)
             }
             .background(CineraBackground())
+            .sheet(item: $pinFor) { a in
+                ProfilePinPrompt(account: a) {
+                    session.switchTo(a)
+                    dismiss()
+                }
+            }
+            .sheet(item: $pinSettingsFor) { a in ProfilePinSettings(account: a) }
             .navigationTitle("Who's Watching?")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -64,6 +73,7 @@ public struct AccountSwitcherView: View {
         let current = a.id == session.current?.id
         return Button {
             guard !locked, !current else { return }
+            if ProfileLock.shared.hasPin(a) { pinFor = a; return }
             session.switchTo(a)
             dismiss()
         } label: {
@@ -89,6 +99,11 @@ public struct AccountSwitcherView: View {
         .buttonStyle(PressScaleStyle())
         .disabled(locked && !current)
         .accessibilityLabel("\(a.userName) on \(a.displayServer)\(current ? ", current user" : "")")
+        .contextMenu {
+            Button { pinSettingsFor = a } label: {
+                Label(ProfileLock.shared.hasPin(a) ? "Change or Remove PIN\u{2026}" : "Set a PIN\u{2026}", systemImage: "lock")
+            }
+        }
     }
 
     private var addTile: some View {

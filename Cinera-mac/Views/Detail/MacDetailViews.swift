@@ -719,6 +719,7 @@ struct MacSyncSheet: View {
     @State private var chosenEpisodes: Set<String> = []
     @State private var quality = DownloadManager.shared.defaultQuality
     @State private var keepSynced = false
+    @State private var removeWatched = false
     @State private var all: [BaseItem] = []
     @State private var loading = true
     @State private var busy = false
@@ -781,11 +782,24 @@ struct MacSyncSheet: View {
                     ForEach(DownloadQuality.allCases) { Text($0.label).tag($0) }
                 }
                 if mode != .episodes {
-                    Toggle(isOn: Binding(get: { keepSynced && pro }, set: { v in if pro { keepSynced = v } else { showPaywall = true } })) {
-                        HStack {
-                            Text("Smart Sync — keep this up to date automatically")
-                            if !pro { ProBadge() }
+                    Section {
+                        Toggle(isOn: Binding(get: { keepSynced && pro }, set: { v in if pro { keepSynced = v } else { showPaywall = true } })) {
+                            HStack { Label("Keep in Sync", systemImage: "arrow.triangle.2.circlepath"); if !pro { ProBadge() } }
                         }
+                        Toggle(isOn: Binding(get: { removeWatched && pro }, set: { v in if pro { removeWatched = v } else { showPaywall = true } })) {
+                            HStack { Label("Remove When Watched", systemImage: "arrow.3.trianglepath"); if !pro { ProBadge() } }
+                        }
+                    } header: { Text("Smart Sync") } footer: {
+                        Text(mode == .nextN
+                             ? "Keep in Sync downloads new episodes as they're added. Remove When Watched deletes watched episodes and downloads the next ones, so \(count) are always ready."
+                             : "Keep in Sync downloads new episodes as they're added. Remove When Watched deletes episodes once you've watched them.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if DownloadManager.shared.rules[series.id] != nil {
+                    Button("Stop Syncing This Show", role: .destructive) {
+                        DownloadManager.shared.removeRule(seriesId: series.id)
+                        dismiss()
                     }
                 }
                 if let error { Text(error).foregroundStyle(.red) }
@@ -805,11 +819,11 @@ struct MacSyncSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(busy ? "Starting…" : "Download") { Task { await start() } }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(loading || busy || (sel.isEmpty && !keepSynced))
+                    .disabled(loading || busy || (sel.isEmpty && !keepSynced && !removeWatched))
             }
             .padding(20)
         }
-        .frame(width: 520, height: 560)
+        .frame(width: 520, height: 640)
         .task {
             all = ((try? await Session.shared.client?.episodes(seriesId: series.id)) ?? []).filter { $0.locationType != "Virtual" }
             loading = false
@@ -817,9 +831,13 @@ struct MacSyncSheet: View {
         .onAppear {
             if !preselected.isEmpty { mode = .seasons; chosenSeasons = Set(preselected) }
             if let rule = DownloadManager.shared.rules[series.id] {
-                keepSynced = true
+                keepSynced = rule.downloadsNew
+                removeWatched = rule.deleteWatched
                 quality = rule.quality
-                if let n = rule.limit { mode = .nextN; count = n } else if rule.unwatchedOnly { mode = .unwatched }
+                if let n = rule.limit { mode = .nextN; count = n }
+                else if rule.unwatchedOnly { mode = .unwatched }
+                else if let s = rule.seasonIds { mode = .seasons; chosenSeasons = Set(s) }
+                else { mode = .all }
             }
         }
         .sheet(isPresented: $showPaywall) { MacPaywall() }
@@ -839,9 +857,11 @@ struct MacSyncSheet: View {
         }
         do {
             let keep = keepSynced && ProStore.shared.isPro && mode != .episodes
+            let remove = removeWatched && ProStore.shared.isPro && mode != .episodes
             try await DownloadManager.shared.sync(SyncRequest(seriesId: series.id, scope: scope, unwatchedOnly: unwatched,
-                                                              limit: limit, quality: quality, keepSynced: keep), series: series)
-            if !keep { DownloadManager.shared.removeRule(seriesId: series.id) }
+                                                              limit: limit, quality: quality, keepSynced: keep,
+                                                              removeWatched: remove), series: series)
+            if !keep && !remove { DownloadManager.shared.removeRule(seriesId: series.id) }
             dismiss()
         } catch {
             self.error = error.localizedDescription
@@ -1120,6 +1140,12 @@ struct MacPlaylistsView: View {
         .navigationTitle("Playlists")
         .task {
             playlists = (try? await Session.shared.client?.playlists()) ?? []
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "shotPlaylistDownload"), let p = playlists.first {
+                DebugLog.write("[Shot] playlists: \(playlists.map { $0.displayName })")
+                await DeepLink.shared.open(id: p.id)
+            }
+            #endif
             loaded = true
         }
     }
@@ -1128,6 +1154,9 @@ struct MacPlaylistsView: View {
 struct MacPlaylistDetail: View {
     let playlist: BaseItem
     @State private var items: [BaseItem] = []
+    @State private var summary = ""
+    @State private var downloading = false
+    @State private var paywall = false
     @State private var name: String?
     @State private var renaming = false
     @State private var confirmDelete = false
@@ -1140,34 +1169,33 @@ struct MacPlaylistDetail: View {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(name ?? playlist.displayName).font(.system(size: 36, weight: .bold, design: .serif))
-                    Text(PlaylistSummary.text(items)).foregroundStyle(.secondary)
+                    Text(summary).foregroundStyle(.secondary)
                     HStack(spacing: 12) {
                         MacPlayButton(title: "Play") { play.queue(items) }
                         Button { play.queue(items.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle") }
                             .controlSize(.large)
+                        if !Connectivity.shared.isOffline {
+                            let synced = DownloadManager.shared.playlistRules[playlist.id] != nil
+                            Button { downloading = true } label: {
+                                Label(synced ? "Smart Sync" : "Download",
+                                      systemImage: synced ? "arrow.triangle.2.circlepath.circle.fill" : "arrow.down.circle")
+                            }
+                            .controlSize(.large)
+                            .help("Download this playlist")
+                        }
                     }
                     .disabled(!items.contains(where: \.isPlayable))
                 }
-                VStack(spacing: 0) {
+                // Lazy: long playlists only build the rows on screen.
+                LazyVStack(spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.element.playlistItemId) { i, item in
-                        Group {
-                            if item.isAudio {
-                                AudioEntryRow(item: item).padding(.vertical, 8)
-                            } else {
-                                MacPlaylistRow(index: i + 1, item: item) { play.queue(items, at: i) }
-                            }
-                        }
-                            .contextMenu {
-                                if !item.isAudio { MacItemMenu(item: item); Divider() }
-                                Button("Move Up") { move(i, to: i - 1) }.disabled(i == 0)
-                                Button("Move Down") { move(i, to: i + 1) }.disabled(i == items.count - 1)
-                                Button("Move to Top") { move(i, to: 0) }.disabled(i == 0)
-                                Button("Remove from Playlist", role: .destructive) {
-                                    items.remove(at: i)
-                                    Task { await store.remove([item], from: playlist) }
-                                }
-                            }
-                        Divider().opacity(0.4)
+                        MacPlaylistEntry(index: i, item: item, count: items.count,
+                                         play: { play.queue(items, at: i) },
+                                         move: { move(i, to: $0) },
+                                         remove: {
+                                             items.remove(at: i)
+                                             Task { await store.remove([item], from: playlist) }
+                                         })
                     }
                 }
             }
@@ -1184,10 +1212,18 @@ struct MacPlaylistDetail: View {
             }
         }
         .sheet(isPresented: $renaming) { RenamePlaylistSheet(playlist: playlist) { name = $0 } }
+        .sheet(isPresented: $downloading) {
+            PlaylistDownloadSheet(playlist: playlist) { downloading = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { paywall = true } }
+        }
+        .sheet(isPresented: $paywall) { MacPaywall() }
+        #if DEBUG
+        .task { if UserDefaults.standard.bool(forKey: "shotPlaylistDownload") { try? await Task.sleep(for: .seconds(3)); downloading = true } }
+        #endif
         .confirmationDialog("Delete \(name ?? playlist.displayName)?", isPresented: $confirmDelete) {
             Button("Delete Playlist", role: .destructive) { Task { await store.delete(playlist); dismiss() } }
         } message: { Text("The titles stay in your library.") }
         .task(id: store.revision) { items = (try? await Session.shared.client?.playlistItems(playlist.id)) ?? items }
+        .onChange(of: items, initial: true) { _, list in summary = PlaylistSummary.text(list) }
     }
 
     private func move(_ from: Int, to: Int) {
@@ -1195,6 +1231,37 @@ struct MacPlaylistDetail: View {
         let entry = items.remove(at: from)
         items.insert(entry, at: to)
         Task { await store.move(entry, in: playlist, to: to) }
+    }
+}
+
+/// One playlist entry with its menu and divider, as a single view so the
+/// lazy stack can build it on demand.
+private struct MacPlaylistEntry: View {
+    let index: Int
+    let item: BaseItem
+    let count: Int
+    let play: () -> Void
+    let move: (Int) -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                if item.isAudio {
+                    AudioEntryRow(item: item).padding(.vertical, 8)
+                } else {
+                    MacPlaylistRow(index: index + 1, item: item, action: play)
+                }
+            }
+            .contextMenu {
+                if !item.isAudio { MacItemMenu(item: item); Divider() }
+                Button("Move Up") { move(index - 1) }.disabled(index == 0)
+                Button("Move Down") { move(index + 1) }.disabled(index == count - 1)
+                Button("Move to Top") { move(0) }.disabled(index == 0)
+                Button("Remove from Playlist", role: .destructive, action: remove)
+            }
+            Divider().opacity(0.4)
+        }
     }
 }
 

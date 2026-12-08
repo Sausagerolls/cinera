@@ -164,6 +164,30 @@ enum SelfTest {
         log("retry done")
     }
 
+    /// Reconnecting: the newest of the offline change and the server's wins
+    /// (`-watchQueueTest <itemId>`).
+    static func runWatchQueue(_ id: String) async {
+        log("watchq start")
+        guard let client = Session.shared.client, let before = try? await client.item(id).userData else { log("FAIL no item"); return }
+        let beforePos = TimeInterval(before.playbackPositionTicks ?? 0) / 10_000_000
+        log("server before: played=\(before.played ?? false) pos=\(Int(beforePos))s date=\(before.lastPlayedDate.map { "\($0)" } ?? "-")")
+        // An old offline change: the server's newer state should win.
+        await OfflineProgressQueue.shared.record(itemId: id, position: 11, played: false, date: Date(timeIntervalSince1970: 1_600_000_000))
+        await OfflineProgressQueue.shared.flush()
+        let after1 = try? await client.item(id).userData
+        let p1 = TimeInterval(after1?.playbackPositionTicks ?? 0) / 10_000_000
+        log(Int(p1) != 11 ? "PASS older offline change ignored (server kept \(Int(p1))s)" : "FAIL server overwritten by older change")
+        // A newer offline change: it should reach the server.
+        await OfflineProgressQueue.shared.record(itemId: id, position: 123, played: false, date: Date())
+        await OfflineProgressQueue.shared.flush()
+        let after2 = try? await client.item(id).userData
+        let p2 = TimeInterval(after2?.playbackPositionTicks ?? 0) / 10_000_000
+        log(Int(p2) == 123 ? "PASS newer offline change sent (server now 123s)" : "FAIL server at \(Int(p2))s")
+        // Put the demo server back.
+        try? await client.updatePosition(id, ticks: (before.played ?? false) ? 0 : Int64(beforePos * 10_000_000), played: before.played ?? false, at: Date())
+        log("watchq done")
+    }
+
     /// Handoff: find the test device's playback and take it over (`-handoffTest YES`).
     static func runHandoff() async {
         log("handoff start")

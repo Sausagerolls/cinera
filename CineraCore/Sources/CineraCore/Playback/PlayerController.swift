@@ -1373,6 +1373,7 @@ public final class PlayerController {
         lastReport = Date()
         let played = duration > 0 && currentTime / duration > 0.9
         DownloadManager.shared.notePosition(item.id, position: currentTime, played: played)
+        if !isLive { WatchLedger.shared.note(item.id, position: currentTime, played: played) }
         guard let client, !Connectivity.shared.isOffline else {
             await OfflineProgressQueue.shared.record(itemId: item.id, position: currentTime, played: played)
             return
@@ -1387,8 +1388,12 @@ public final class PlayerController {
 
     private func reportStopped() async {
         DebugLog.write("[Player] stopped \(item.id) at \(Int(currentTime))s method=\(playMethod?.rawValue ?? "-") mpv=\(usesMPV)")
+        #if os(iOS)
+        ShareClient.shared.syncWatchSoon()
+        #endif
         let played = duration > 0 && currentTime / duration > 0.9
         DownloadManager.shared.notePosition(item.id, position: currentTime, played: played)
+        if !isLive { WatchLedger.shared.note(item.id, position: currentTime, played: played) }
         if let client, !Connectivity.shared.isOffline {
             await client.reportStopped(report())
         } else {

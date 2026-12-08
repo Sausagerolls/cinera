@@ -103,6 +103,10 @@ public final class LibraryStore {
 
     /// Coming back to the app: refresh if the rows are a while old (things
     /// may have been watched on another device).
+    /// When the server last said items were added, changed or removed.
+    public private(set) var libraryChangedAt = Date.distantPast
+    public func noteLibraryChanged() { libraryChangedAt = Date() }
+
     public func refreshIfStale(olderThan seconds: TimeInterval = 120) {
         guard let t = homeLoadedAt, Date().timeIntervalSince(t) > seconds, !Connectivity.shared.isOffline else { return }
         Task { await loadHome(force: true) }
@@ -285,6 +289,7 @@ public final class LibraryStore {
             try await client.setPlayed(item.id, played)
             await OfflineProgressQueue.shared.forget(item.id)
             DownloadManager.shared.setWatched(item.id, played)
+            if item.isPlayable { WatchLedger.shared.note(item.id, position: 0, played: played) }
             WatchStats.shared.markStale()
             applyPlayedLocally(item.id, played)
             userDataRevision += 1
@@ -392,6 +397,7 @@ public final class LibraryBrowser {
         loadTask = Task { await loadMore() }
         lettersTask?.cancel()
         lettersTask = Task { await loadLetters() }
+        Task { await loadFilters() }
     }
 
     /// Which letters have titles, with the current filters.
@@ -431,14 +437,28 @@ public final class LibraryBrowser {
         if letters.isEmpty && lettersTask == nil {
             lettersTask = Task { await loadLetters() }
         }
-        if genres.isEmpty, !Connectivity.shared.isOffline, let client = Session.shared.client {
-            var all = Set<String>()
-            for id in libraryIds { all.formUnion((try? await client.genres(parentId: id, types: types)) ?? []) }
-            genres = all.sorted()
-            var r = Set<String>()
-            for id in libraryIds { r.formUnion((try? await client.officialRatings(parentId: id)) ?? []) }
-            ratings = r.sorted()
+        // Genres and ratings: refetched when stale or after the server
+        // reported library changes, so newly added genres appear.
+        let stale = filtersLoadedAt.map { Date().timeIntervalSince($0) > 300 || LibraryStore.shared.libraryChangedAt > $0 } ?? true
+        if genres.isEmpty || stale { await loadFilters() }
+    }
+
+    @ObservationIgnored private var filtersLoadedAt: Date?
+
+    public func loadFilters() async {
+        guard !Connectivity.shared.isOffline, let client = Session.shared.client else { return }
+        var g = Set<String>(), r = Set<String>()
+        for id in libraryIds {
+            if let f = try? await client.itemFilters(parentId: id, types: types) {
+                g.formUnion(f.genres); r.formUnion(f.ratings)
+            }
+            g.formUnion((try? await client.genres(parentId: id, types: types)) ?? [])
         }
+        guard !Task.isCancelled else { return }
+        genres = g.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        ratings = r.sorted()
+        filtersLoadedAt = Date()
+        DebugLog.write("[Library] filters: \(genres.count) genres, \(ratings.count) ratings")
     }
 
     public func loadMoreIfNeeded(current item: BaseItem) {

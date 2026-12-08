@@ -4,6 +4,9 @@ import CineraCore
 struct MacDownloadsView: View {
     @Environment(\.play) private var play
     @Environment(\.openSettings) private var openSettings
+    @State private var editingPlaylist: BaseItem?
+    @State private var editingShow: BaseItem?
+    @State private var paywall = false
     private var dl: DownloadManager { DownloadManager.shared }
 
     var body: some View {
@@ -15,11 +18,43 @@ struct MacDownloadsView: View {
                     UserDefaults.standard.set("downloads", forKey: "mac.settingsTab")
                     openSettings()
                 }
+                let monitored = MonitoredSource.all
+                if !monitored.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Monitored").sectionTitleStyle()
+                            Spacer()
+                            MonitoredHeader().frame(maxWidth: 320)
+                        }
+                        VStack(spacing: 0) {
+                            ForEach(monitored) { m in
+                                HStack(spacing: 12) {
+                                    NavigationLink(value: m.item) { MonitoredSourceRow(m).contentShape(Rectangle()) }
+                                        .buttonStyle(.plain)
+                                    Button("Settings\u{2026}") {
+                                        if case .playlist = m { editingPlaylist = m.item } else { editingShow = m.item }
+                                    }
+                                    Button("Stop", role: .destructive) { m.stop() }
+                                        .help("Stop syncing. What's downloaded stays.")
+                                }
+                                .padding(.horizontal, 14).padding(.vertical, 6)
+                                .contextMenu {
+                                    Button("Check Now") { Task { await dl.applyRules() } }
+                                    Button("Stop Syncing", role: .destructive) { m.stop() }
+                                }
+                                if m.id != monitored.last?.id { Divider().opacity(0.4) }
+                            }
+                        }
+                        .background(Color.cineraSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        Text("New episodes and playlist items download automatically. Stopping keeps what's already downloaded.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 if dl.records.isEmpty {
                     ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
                                            description: Text("Use the download button on any film or show to watch offline."))
                         .frame(maxWidth: .infinity)
-                        .containerRelativeFrame(.vertical, alignment: .center) { h, _ in max(h - 360, 280) }
+                        .containerRelativeFrame(.vertical, alignment: .center) { h, _ in monitored.isEmpty ? max(h - 360, 280) : 220 }
                 }
                 let failed = dl.failedDownloads
                 if !failed.isEmpty {
@@ -53,6 +88,22 @@ struct MacDownloadsView: View {
             .padding(32)
         }
         .navigationTitle("Downloads")
+        .sheet(item: $editingPlaylist) { p in
+            PlaylistDownloadSheet(playlist: p) { editingPlaylist = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { paywall = true } }
+        }
+        .sheet(isPresented: $paywall) { MacPaywall() }
+        .sheet(item: $editingShow) { s in ShowSyncSettingsSheet(series: s) }
+        #if DEBUG
+        .task {
+            if UserDefaults.standard.bool(forKey: "shotMonitored") {
+                await dl.debugAddMonitored()
+                if UserDefaults.standard.bool(forKey: "shotShowSettings"), let show = dl.rules.values.first {
+                    try? await Task.sleep(for: .seconds(1))
+                    editingShow = dl.containers[show.seriesId] ?? BaseItem(id: show.seriesId, name: show.seriesName, type: .series)
+                }
+            }
+        }
+        #endif
         .toolbar {
             Menu {
                 Button("Remove Watched") { dl.deleteWatched() }
@@ -140,5 +191,22 @@ struct MacDownloadRow: View {
                 .padding(.trailing, 110)
         }
         .help(record.item.isEpisode ? "Open the show" : "Open the film")
+    }
+}
+
+/// A show's download settings from the Downloads page (loads its seasons first).
+struct ShowSyncSettingsSheet: View {
+    let series: BaseItem
+    @State private var seasons: [BaseItem]?
+
+    var body: some View {
+        Group {
+            if let seasons {
+                MacSyncSheet(series: series, seasons: seasons, preselected: [])
+            } else {
+                ProgressView().frame(width: 520, height: 300)
+            }
+        }
+        .task { seasons = (try? await Session.shared.client?.seasons(seriesId: series.id)) ?? [] }
     }
 }

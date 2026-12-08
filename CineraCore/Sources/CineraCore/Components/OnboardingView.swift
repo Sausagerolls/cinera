@@ -28,20 +28,24 @@ public enum Onboarding {
 }
 
 public struct OnboardingView<Connect: View>: View {
-    /// The app's sign-in screen, shown for the server step.
-    let connect: () -> Connect
+    /// The app's sign-in screen, shown for the server step (with a server
+    /// found on the network already filled in, if one was picked).
+    let connect: (String?) -> Connect
     let done: () -> Void
 
     /// Connecting a server comes first.
     enum Step: Int, CaseIterable { case server, icloud, spotlight, spoilers, accessibility, finish }
     @State private var step: Step = Step(rawValue: UserDefaults.standard.integer(forKey: "shotOnboardingStep")) ?? .server
     @State private var connecting = false
+    @State private var preset: String?
+    @State private var found: [DiscoveredServer] = []
+    @State private var searching = false
     @AppStorage(CloudServerSync.enabledKey) private var cloudServers = true
     @AppStorage(CloudSettings.enabledKey) private var cloudSettings = true
     @State private var spotlight = SpotlightIndex.isEnabled
     private var display: DisplayPreferences { DisplayPreferences.shared }
 
-    public init(@ViewBuilder connect: @escaping () -> Connect, done: @escaping () -> Void) {
+    public init(@ViewBuilder connect: @escaping (String?) -> Connect, done: @escaping () -> Void) {
         self.connect = connect
         self.done = done
     }
@@ -78,7 +82,7 @@ public struct OnboardingView<Connect: View>: View {
     }
 
     private var connectSheet: some View {
-        connect()
+        connect(preset)
             .overlay(alignment: .topLeading) {
                 Button("Cancel") { connecting = false }
                     .padding(20)
@@ -104,8 +108,9 @@ public struct OnboardingView<Connect: View>: View {
                     Text("Cinera plays your films and shows from your Jellyfin server. Find it on your network, or enter its address.")
                         .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button { connecting = true } label: {
-                        Text("Connect to a Server").font(.headline).frame(maxWidth: .infinity)
+                    discovered
+                    Button { preset = nil; connecting = true } label: {
+                        Text(found.isEmpty ? "Connect to a Server" : "Enter a Server Address").font(.headline).frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
@@ -148,6 +153,54 @@ public struct OnboardingView<Connect: View>: View {
         case .finish:
             hero("sparkles", "You're All Set", "Enjoy watching. Everything here can be changed later in Settings.")
         }
+    }
+
+    /// Jellyfin servers found on this network: tap one to sign in to it.
+    @ViewBuilder
+    private var discovered: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("On your network").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                if searching { ProgressView().controlSize(.small) }
+                Spacer()
+                if !searching {
+                    Button { Task { await scan() } } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Search again")
+                }
+            }
+            if found.isEmpty && !searching {
+                Text("No servers found. Enter your server's address instead.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(found) { srv in
+                Button {
+                    preset = srv.address
+                    connecting = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "server.rack").font(.title3).foregroundStyle(Color.cineraAccent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(srv.name).font(.headline)
+                            Text(srv.address).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    }
+                    .padding(12)
+                    .background(Color.cineraSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .task { if found.isEmpty { await scan() } }
+    }
+
+    private func scan() async {
+        searching = true
+        found = await ServerDiscovery.discover()
+        searching = false
     }
 
     /// A watched episode beside an unwatched one, with the blur as it

@@ -8,6 +8,8 @@ struct ConnectView: View {
 
     /// True when adding a second account from Settings (shown in a sheet).
     var adding = false
+    /// A server already chosen (e.g. found during setup): go straight to sign-in.
+    var preset: String? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var step: Step = .server
@@ -75,7 +77,14 @@ struct ConnectView: View {
             }
         }
         .onChange(of: session.accounts.count) { old, new in if adding && new > old { dismiss() } }
-        .task { await scan() }
+        .task {
+            if let preset, server == nil {
+                serverText = preset
+                await connect()
+            } else {
+                await scan()
+            }
+        }
         .onAppear {
             known = session.cloudAccounts + [session.boleraAccount].compactMap { $0 }
             if session.sessionExpired, let a = session.expiredAccount, let url = a.url {

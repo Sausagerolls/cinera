@@ -12,7 +12,7 @@ struct RootView: View {
         @Bindable var presenter = presenter
         Group {
             if onboarding {
-                OnboardingView(connect: { ConnectView() }, done: { withAnimation { onboarding = false } })
+                OnboardingView(connect: { ConnectView(preset: $0) }, done: { withAnimation { onboarding = false } })
                     .transition(.opacity)
             } else if session.showsLibrary {
                 MainTabView()
@@ -89,7 +89,8 @@ struct MainTabView: View {
                     TabStack { LiveTVTab() }
                 }
             }
-            if usesSidebar {
+            // iPad: Downloads in the tab bar too (iPhone keeps it in Settings and Home).
+            if hSize == .regular {
                 Tab("Downloads", systemImage: "arrow.down.circle", value: AppTab.downloads) {
                     TabStack { DownloadsView() }
                 }
@@ -240,6 +241,7 @@ struct SidebarDrawerView: View {
     let go: (SidebarDrawer.Destination) -> Void
     @State private var drag: CGFloat = 0
     @State private var shown = false
+    @State private var customising = false
     private let width: CGFloat = 300
 
     var body: some View {
@@ -258,6 +260,14 @@ struct SidebarDrawerView: View {
                     if v.translation.width < -80 { dismiss() } else { withAnimation(.spring(duration: 0.25)) { drag = 0 } }
                 })
         }
+        .sheet(isPresented: $customising) {
+            NavigationStack {
+                SidebarCustomizer(available: SidebarEntry.allCases.filter { $0 != .watchlist && $0 != .stats })
+                    .navigationTitle("Customise Sidebar")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { customising = false } } }
+            }
+        }
         .onAppear { withAnimation(.spring(duration: 0.35, bounce: 0.1)) { shown = true } }
     }
 
@@ -275,34 +285,59 @@ struct SidebarDrawerView: View {
                 .padding(.top, 60)
                 .padding(.bottom, 18)
 
-                row("Home", "house.fill", .home)
-                row("Films", "film", .films)
-                row("TV Shows", "tv", .shows)
-                if LiveTVStore.shared.isAvailable && !Connectivity.shared.isOffline {
-                    row("Live TV", "dot.radiowaves.left.and.right", .liveTV)
+                // In the user's order; hidden ones left out (Settings > Appearance).
+                ForEach(SidebarLayout.shared.visible) { entry in drawerEntry(entry) }
+                Button { customising = true } label: {
+                    Label("Customise", systemImage: "slider.horizontal.3").font(.subheadline).foregroundStyle(.secondary)
                 }
-                row("Search", "magnifyingglass", .search)
-                row("Downloads", "arrow.down.circle", .downloads)
-                row("Collections", "square.stack", .collections)
-                row("Playlists", "music.note.list", .playlists)
-                row("History", "clock.arrow.circlepath", .history)
-                if ServerAdmin.shared.isAdmin && !Connectivity.shared.isOffline {
-                    row("Server", "server.rack", .server)
-                }
-
-                if !library.visibleLibraries.isEmpty && !Connectivity.shared.isOffline {
-                    Text("Libraries").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 12).padding(.top, 16).padding(.bottom, 4)
-                    ForEach(library.visibleLibraries) { lib in
-                        row(lib.displayName, lib.libraryKind.icon, .library(lib))
-                    }
-                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12).padding(.top, 18)
                 Divider().padding(.vertical, 10)
                 row("Settings", "gearshape", .settings)
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 30)
         }
+    }
+
+    @ViewBuilder
+    private func drawerEntry(_ e: SidebarEntry) -> some View {
+        let library = LibraryStore.shared
+        let offline = Connectivity.shared.isOffline
+        switch e {
+        case .home: row("Home", "house.fill", .home)
+        case .films: row("Films", "film", .films)
+        case .shows: row("TV Shows", "tv", .shows)
+        case .liveTV: if LiveTVStore.shared.isAvailable && !offline { row("Live TV", "dot.radiowaves.left.and.right", .liveTV) }
+        case .search: row("Search", "magnifyingglass", .search)
+        case .downloads: row("Downloads", "arrow.down.circle", .downloads)
+        case .collections: row("Collections", "square.stack", .collections)
+        case .playlists: row("Playlists", "music.note.list", .playlists)
+        case .history: row("History", "clock.arrow.circlepath", .history)
+        case .server: if ServerAdmin.shared.isAdmin && !offline { row("Server", "server.rack", .server) }
+        case .libraries:
+            if !library.visibleLibraries.isEmpty && !offline {
+                Text("Libraries").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 12).padding(.top, 16).padding(.bottom, 4)
+                ForEach(library.visibleLibraries) { lib in
+                    row(lib.displayName, lib.libraryKind.icon, .library(lib))
+                }
+            }
+        case .watchlist, .stats: EmptyView()   // on Home and in Settings on iPad
+        case .downloadWidget: SidebarDownloadWidget { openFromDrawer(.downloads) }.padding(.horizontal, 12)
+        case .storageWidget: SidebarStorageWidget { openFromDrawer(.downloads) }.padding(.horizontal, 12)
+        case .elsewhereWidget: if !offline { SidebarElsewhereWidget().padding(.horizontal, 12) }
+        case .upNextWidget: SidebarUpNextWidget().padding(.horizontal, 12)
+        case .liveTVWidget:
+            if LiveTVStore.shared.isAvailable && !offline { SidebarLiveTVWidget { openFromDrawer(.liveTV) }.padding(.horizontal, 12) }
+        case .serverWidget:
+            if ServerAdmin.shared.isAdmin && !offline { SidebarServerWidget { openFromDrawer(.server) }.padding(.horizontal, 12) }
+        }
+    }
+
+    private func openFromDrawer(_ d: SidebarDrawer.Destination) {
+        withAnimation(.spring(duration: 0.3, bounce: 0)) { shown = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { go(d) }
     }
 
     private func row(_ title: String, _ icon: String, _ d: SidebarDrawer.Destination) -> some View {

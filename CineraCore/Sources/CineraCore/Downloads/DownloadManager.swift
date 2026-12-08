@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 #if os(iOS)
 import UIKit
 #endif
@@ -26,6 +27,8 @@ public final class DownloadManager {
     /// Series and season metadata, for browsing downloads offline.
     public private(set) var containers: [String: BaseItem] = [:]
     public private(set) var rules: [String: SyncRule] = [:]
+    /// Saved playlist downloads (keep in sync / cycle out watched), by playlist id.
+    public private(set) var playlistRules: [String: PlaylistSyncRule] = [:]
 
     /// How many titles download at the same time (1–6).
     public var maxConcurrent: Int {
@@ -229,6 +232,7 @@ public final class DownloadManager {
         var records: [String: DownloadRecord]
         var containers: [String: BaseItem]
         var rules: [String: SyncRule]
+        var playlistRules: [String: PlaylistSyncRule]?
     }
 
     private init() {
@@ -242,6 +246,7 @@ public final class DownloadManager {
             records = m.records
             containers = m.containers
             rules = m.rules
+            playlistRules = m.playlistRules ?? [:]
         }
         migrateLegacyFolder()
         // Anything mid-flight when the app quit: reattach to its background
@@ -279,7 +284,7 @@ public final class DownloadManager {
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
-            let m = Manifest(records: records, containers: containers, rules: rules)
+            let m = Manifest(records: records, containers: containers, rules: rules, playlistRules: playlistRules)
             if let data = try? JellyfinCoding.encoder.encode(m) {
                 try? data.write(to: Self.manifestURL, options: .atomic)
             }
@@ -464,6 +469,23 @@ public final class DownloadManager {
         if !ids.isEmpty { save() }
     }
 
+    /// Watch state from another device or the server: exactly as given
+    /// (it can also make something unwatched again).
+    public func applyWatch(_ id: String, position: TimeInterval, played: Bool, at date: Date) {
+        var ud = (records[id]?.item.userData ?? watchState[id]) ?? UserItemData()
+        ud.played = played
+        ud.playbackPositionTicks = played ? 0 : position.ticks
+        ud.lastPlayedDate = date
+        if let rt = records[id]?.item.runtime, rt > 0 { ud.playedPercentage = played || position <= 0 ? nil : position / rt * 100 }
+        if records[id] != nil {
+            records[id]?.item.userData = ud
+            save()
+        } else {
+            watchState[id] = ud
+            if let d = try? JellyfinCoding.encoder.encode(watchState) { UserDefaults.standard.set(d, forKey: "dl.watchState") }
+        }
+    }
+
     public func notePosition(_ id: String, position: TimeInterval, played: Bool) {
         guard records[id] != nil else {
             var ud = watchState[id] ?? UserItemData()
@@ -481,6 +503,8 @@ public final class DownloadManager {
         records[id]!.item.userData = ud
         save()
         if played, let sid = records[id]!.seriesId, rules[sid]?.deleteWatched == true {
+            Task { await applyRules() }
+        } else if played, (records[id]!.playlistIds ?? []).contains(where: { playlistRules[$0]?.removeWatched == true }) {
             Task { await applyRules() }
         }
     }
@@ -506,14 +530,24 @@ public final class DownloadManager {
     // MARK: Enqueue
 
     /// Downloads one film or episode.
-    public func download(_ item: BaseItem, quality: DownloadQuality? = nil, fromRule: Bool = false) {
+    public func download(_ item: BaseItem, quality: DownloadQuality? = nil, fromRule: Bool = false, playlistId: String? = nil) {
         guard item.isPlayable else { return }
-        if let r = records[item.id], !isFailed(r) { return }
+        if let r = records[item.id], !isFailed(r) {
+            // Already here: just note the playlist also wants it.
+            if let playlistId, !(r.playlistIds ?? []).contains(playlistId) {
+                records[item.id]?.playlistIds = (r.playlistIds ?? []) + [playlistId]
+                save()
+            }
+            return
+        }
         let q = quality ?? defaultQuality
+        let keptPlaylists = records[item.id]?.playlistIds ?? []
         records[item.id] = DownloadRecord(item: item, quality: q, state: .queued, progress: 0,
                                           bytesWritten: 0, bytesExpected: q.estimatedSize(for: item),
                                           fileName: nil, subtitles: [], artwork: [:], addedAt: Date(),
                                           fromRule: fromRule, folderId: defaultFolderId ?? DownloadFolder.appId)
+        let tags = Set(keptPlaylists + (playlistId.map { [$0] } ?? []))
+        if !tags.isEmpty { records[item.id]?.playlistIds = Array(tags) }
         save()
         pump()
         // A single episode: keep its show and season (details and artwork)
@@ -540,17 +574,26 @@ public final class DownloadManager {
         else if let series { storeContainer(series, client: client) }
 
         let episodes = try await resolveEpisodes(request, client: client)
-        for e in episodes { download(e, quality: request.quality, fromRule: request.keepSynced) }
+        let saved = request.keepSynced || request.removeWatched
+        for e in episodes { download(e, quality: request.quality, fromRule: saved) }
 
-        if request.keepSynced {
+        if saved {
             let seasons: [String]?
             if case .seasons(let ids) = request.scope { seasons = ids } else { seasons = nil }
-            rules[request.seriesId] = SyncRule(seriesId: request.seriesId,
-                                               seriesName: containers[request.seriesId]?.name ?? "Show",
-                                               seasonIds: seasons, unwatchedOnly: request.unwatchedOnly,
-                                               limit: request.limit, quality: request.quality,
-                                               deleteWatched: request.unwatchedOnly || request.limit != nil)
+            var rule = SyncRule(seriesId: request.seriesId,
+                                seriesName: containers[request.seriesId]?.name ?? "Show",
+                                seasonIds: seasons, unwatchedOnly: request.unwatchedOnly,
+                                limit: request.limit, quality: request.quality,
+                                deleteWatched: request.removeWatched)
+            rule.keepSynced = request.keepSynced
+            rules[request.seriesId] = rule
             save()
+            if request.removeWatched {
+                let wanted = Set(episodes.map(\.id))
+                for r in self.episodes(forSeries: request.seriesId) where r.fromRule && !wanted.contains(r.id) && r.item.isPlayed {
+                    delete(r.id)
+                }
+            }
         }
         return episodes.count
     }
@@ -576,6 +619,75 @@ public final class DownloadManager {
         rules[rule.seriesId] = rule
         save()
         Task { await applyRules() }
+    }
+
+    // MARK: Playlists
+
+    /// Downloads a playlist's items per `rule`; saves the rule when it keeps
+    /// the playlist in sync or cycles out watched items (Pro). Returns how
+    /// many were queued.
+    @discardableResult
+    public func downloadPlaylist(_ rule: PlaylistSyncRule) async throws -> Int {
+        guard let client = Session.shared.client else { throw JellyfinError.message("Not connected.") }
+        if rule.isSaved && ProStore.shared.isPro { playlistRules[rule.playlistId] = rule }
+        else { playlistRules[rule.playlistId] = nil }
+        save()
+        let items = try await client.playlistItems(rule.playlistId)
+        let wanted = rule.wanted(from: items)
+        var queued = 0
+        for item in wanted {
+            if records[item.id] == nil || records[item.id].map(isFailed) == true { queued += 1 }
+            download(item, quality: rule.quality, fromRule: rule.isSaved, playlistId: rule.playlistId)
+        }
+        if rule.removeWatched && ProStore.shared.isPro { cycleOut(rule, wanted: Set(wanted.map(\.id))) }
+        return queued
+    }
+
+    #if DEBUG
+    /// Screenshot hook: sample monitored items without downloading anything.
+    public func debugAddMonitored() async {
+        guard let client = Session.shared.client else { return }
+        if let show = try? await client.latest(types: [.series], limit: 1).first {
+            storeContainer(show, client: client)
+            rules[show.id] = SyncRule(seriesId: show.id, seriesName: show.displayName, seasonIds: nil,
+                                      unwatchedOnly: true, limit: 3, quality: .original, deleteWatched: true)
+        }
+        if let pl = try? await client.playlists().first {
+            playlistRules[pl.id] = PlaylistSyncRule(playlistId: pl.id, name: pl.displayName, scope: .nextN, limit: 5,
+                                                    quality: .original, keepSynced: true, removeWatched: true)
+        }
+        lastRulesCheck = Date().addingTimeInterval(-600)
+    }
+    #endif
+
+    public func removePlaylistRule(_ playlistId: String) {
+        playlistRules[playlistId] = nil
+        save()
+    }
+
+    /// How many of a playlist's items are downloaded.
+    public func activeCount(forPlaylist id: String) -> Int {
+        records.values.filter { $0.state.isActive && ($0.playlistIds ?? []).contains(id) }.count
+    }
+
+    public func downloadedCount(forPlaylist id: String) -> Int {
+        records.values.filter { $0.isComplete && ($0.playlistIds ?? []).contains(id) }.count
+    }
+
+    /// Removes watched items this playlist brought in and no longer wants
+    /// (kept if another playlist or a show's Smart Sync still wants them,
+    /// or you downloaded them yourself).
+    private func cycleOut(_ rule: PlaylistSyncRule, wanted: Set<String>) {
+        for r in records.values where (r.playlistIds ?? []).contains(rule.playlistId) && r.item.isPlayed && !wanted.contains(r.id) {
+            let others = (r.playlistIds ?? []).filter { $0 != rule.playlistId }
+            if others.isEmpty, r.fromRule, r.seriesId.flatMap({ rules[$0] }) == nil {
+                DebugLog.write("[Download] playlist \(rule.name): removing watched \(r.id)")
+                delete(r.id)
+            } else {
+                records[r.id]?.playlistIds = others
+            }
+        }
+        save()
     }
 
     public func removeRule(seriesId: String) {
@@ -678,10 +790,36 @@ public final class DownloadManager {
         save()
     }
 
+    @ObservationIgnored private var rulesSoonTask: Task<Void, Never>?
+
+    /// Runs the sync rules shortly, once: the server adds items in bursts
+    /// during a scan and fills in their details over the next moments.
+    public func applyRulesSoon(reason: String, delay: Duration = .seconds(60)) {
+        guard !rules.isEmpty || !playlistRules.isEmpty else { return }
+        rulesSoonTask?.cancel()
+        DebugLog.write("[Download] rules check soon: \(reason)")
+        rulesSoonTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.applyRules()
+        }
+    }
+
+    /// When the sync rules last ran against the server, and whether they're running now.
+    public private(set) var lastRulesCheck: Date? = UserDefaults.standard.object(forKey: "dl.lastRulesCheck") as? Date
+    public private(set) var isCheckingRules = false
+
     public func applyRules() async {
-        Task { await backfillSegments(); await repairEpisodeStills(); await backfillSubtitles() }
+        Task { await backfillSegments(); await repairEpisodeStills(); await backfillSubtitles(); await checkExistingLengths() }
         guard ProStore.shared.isPro, let client = Session.shared.client, !Connectivity.shared.isOffline else { return }
         if syncOnlyWhenCharging && (!PowerState.isCharging || Connectivity.shared.isExpensive) { return }
+        guard !isCheckingRules else { return }
+        isCheckingRules = true
+        defer {
+            isCheckingRules = false
+            lastRulesCheck = Date()
+            UserDefaults.standard.set(lastRulesCheck, forKey: "dl.lastRulesCheck")
+        }
         for rule in rules.values {
             let req = SyncRequest(seriesId: rule.seriesId,
                                   scope: rule.seasonIds.map { .seasons($0) } ?? .series,
@@ -689,12 +827,27 @@ public final class DownloadManager {
                                   quality: rule.quality, keepSynced: false)
             guard let wanted = try? await resolveEpisodes(req, client: client) else { continue }
             let wantedIds = Set(wanted.map(\.id))
-            for e in wanted where records[e.id] == nil { download(e, quality: rule.quality, fromRule: true) }
+            // Without "new episodes", only "next N" tops itself up as you watch.
+            if rule.downloadsNew || rule.limit != nil {
+                for e in wanted where records[e.id] == nil { download(e, quality: rule.quality, fromRule: true) }
+            }
             if rule.deleteWatched {
                 for r in episodes(forSeries: rule.seriesId) where r.fromRule && !wantedIds.contains(r.id) && r.item.isPlayed {
                     delete(r.id)
                 }
             }
+        }
+        for rule in playlistRules.values {
+            guard let items = try? await client.playlistItems(rule.playlistId) else { continue }
+            let wanted = rule.wanted(from: items)
+            // Without "keep in sync", only items already chosen stay topped up
+            // (cycling still brings the next ones in for "next N").
+            for item in wanted where records[item.id] == nil || records[item.id].map(isFailed) == true {
+                if rule.keepSynced || rule.scope == .nextN {
+                    download(item, quality: rule.quality, fromRule: true, playlistId: rule.playlistId)
+                }
+            }
+            if rule.removeWatched { cycleOut(rule, wanted: Set(wanted.map(\.id))) }
         }
     }
 
@@ -739,8 +892,70 @@ public final class DownloadManager {
 
     public func deleteAll() {
         for id in Array(records.keys) { delete(id) }
-        rules.removeAll()
+        rules.removeAll(); playlistRules.removeAll()
         containers.removeAll()
+        save()
+    }
+
+    // MARK: Converted downloads
+
+    /// Play session of each converted download in progress, to keep the
+    /// server's conversion going.
+    @ObservationIgnored private var conversionSessions: [String: String] = [:]
+    @ObservationIgnored private var pingTask: Task<Void, Never>?
+
+    private func startConversionPings() {
+        guard pingTask == nil else { return }
+        pingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard let self else { return }
+                // Only those still downloading.
+                for (id, _) in self.conversionSessions where self.records[id]?.state != .downloading {
+                    self.conversionSessions[id] = nil
+                }
+                if self.conversionSessions.isEmpty { self.pingTask = nil; return }
+                guard let client = Session.shared.client else { continue }
+                for sid in self.conversionSessions.values { await client.pingTranscode(playSessionId: sid) }
+            }
+        }
+    }
+
+    /// The file's running time, when AVFoundation can read it (MP4, MOV).
+    nonisolated static func duration(of url: URL) async -> TimeInterval? {
+        let asset = AVURLAsset(url: url)
+        guard let d = try? await asset.load(.duration), d.isNumeric, d.seconds > 0 else { return nil }
+        return d.seconds
+    }
+
+    /// A download much shorter than its title was cut off: retry it.
+    private func checkLength(_ id: String, file: URL, runtime: TimeInterval?) async {
+        guard let runtime, runtime > 120, let got = await Self.duration(of: file) else { return }
+        guard got < runtime * 0.97, runtime - got > 60 else { return }
+        DebugLog.write("[Download] \(id) is only \(Int(got / 60)) of \(Int(runtime / 60)) min")
+        try? FileManager.default.removeItem(at: file)
+        records[id]?.bytesWritten = 0
+        records[id]?.progress = 0
+        try? FileManager.default.removeItem(at: Self.resumeURL(id))
+        fail(id, .truncated(got: got, of: runtime))
+        save()
+        pump()
+    }
+
+    /// Downloads made before the length check: find any that were cut off
+    /// (once), mark them failed with the reason so they can be retried.
+    public func checkExistingLengths() async {
+        let key = "dl.lengthsChecked.v1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        for r in records.values where r.isComplete {
+            guard let file = localFile(for: r.id), let runtime = r.item.runtime, runtime > 120,
+                  let got = await Self.duration(of: file), got < runtime * 0.97, runtime - got > 60 else { continue }
+            DebugLog.write("[Download] existing \(r.id) is only \(Int(got / 60)) of \(Int(runtime / 60)) min")
+            records[r.id]?.lastError = DownloadFailure.truncated(got: got, of: runtime).message
+            records[r.id]?.state = .failed(DownloadFailure.truncated(got: got, of: runtime).message
+                                           + " Retry to download it again.")
+        }
         save()
     }
 
@@ -1068,6 +1283,7 @@ public final class DownloadManager {
         guard let t = source.transcodingUrl, let url = client.absolute(t) else {
             throw JellyfinError.message("The server can't convert this file.")
         }
+        if let sid = info.playSessionId { conversionSessions[r.id] = sid; startConversionPings() }
         let q = r.quality == .original ? DownloadQuality.high : r.quality
         return (url, "mp4", q.estimatedSize(for: r.item))
     }
@@ -1250,6 +1466,11 @@ public final class DownloadManager {
                 records[id]?.bytesExpected = size
                 records[id]?.progress = 1
                 records[id]?.state = .completed
+                conversionSessions[id] = nil
+                // A conversion the server stopped early still ends "successfully":
+                // check the file is the whole title.
+                let runtime = rec.item.runtime
+                Task { await self.checkLength(id, file: dest, runtime: runtime) }
             } catch {
                 fail(id, DownloadFailure.from(error as NSError))
             }
@@ -1347,8 +1568,10 @@ public actor OfflineProgressQueue {
         persist()
     }
 
-    public func record(itemId: String, position: TimeInterval, played: Bool) {
-        pending[itemId] = Entry(position: position, played: played, date: Date())
+    public func record(itemId: String, position: TimeInterval, played: Bool, date: Date = Date()) {
+        // Keep the newest if this title is already waiting.
+        if let existing = pending[itemId], existing.date > date { return }
+        pending[itemId] = Entry(position: position, played: played, date: date)
         persist()
     }
 
@@ -1356,6 +1579,20 @@ public actor OfflineProgressQueue {
         guard !pending.isEmpty, let client = await Session.shared.client else { return }
         for (id, e) in pending {
             do {
+                // The most recent wins: if the server changed after this
+                // (watched elsewhere), keep the server's and update here.
+                if let server = try? await client.item(id).userData, let serverDate = server.lastPlayedDate,
+                   serverDate > e.date.addingTimeInterval(1) {
+                    pending[id] = nil
+                    let position = TimeInterval(server.playbackPositionTicks ?? 0) / 10_000_000
+                    let played = server.played ?? false
+                    await MainActor.run {
+                        DownloadManager.shared.applyWatch(id, position: position, played: played, at: serverDate)
+                        WatchLedger.shared.note(id, position: position, played: played, at: serverDate)
+                    }
+                    DebugLog.write("[Offline] kept server's newer state for \(id)")
+                    continue
+                }
                 try await client.updatePosition(id, ticks: e.played ? 0 : e.position.ticks, played: e.played, at: e.date)
                 pending[id] = nil
                 DebugLog.write("[Offline] synced \(id) played=\(e.played) position=\(Int(e.position))s")
@@ -1378,6 +1615,8 @@ enum DownloadFailure {
     case http(Int)
     case network(Int)
     case noSpace
+    /// The server stopped converting partway (the file is too short).
+    case truncated(got: TimeInterval, of: TimeInterval)
     case other(String)
 
     static func from(_ e: NSError) -> DownloadFailure {
@@ -1398,6 +1637,7 @@ enum DownloadFailure {
         case .network(let c):
             return ![NSURLErrorUserAuthenticationRequired, NSURLErrorNoPermissionsToReadFile,
                      NSURLErrorFileDoesNotExist, NSURLErrorBadURL, NSURLErrorUnsupportedURL].contains(c)
+        case .truncated: return true
         case .noSpace, .other: return false
         }
     }
@@ -1411,6 +1651,8 @@ enum DownloadFailure {
         case .http(let s) where s >= 500: return "Your server had a problem (error \(s))."
         case .http(let s): return "Your server refused the download (error \(s))."
         case .noSpace: return "Not enough free space on this device."
+        case .truncated(let got, let total):
+            return "Only \(Int(got / 60)) of \(Int(total / 60)) minutes downloaded: the server stopped converting partway."
         case .network(let c):
             switch c {
             case NSURLErrorNotConnectedToInternet: return "No internet connection."

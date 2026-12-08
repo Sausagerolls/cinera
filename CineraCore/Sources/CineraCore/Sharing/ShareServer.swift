@@ -130,7 +130,9 @@ public final class ShareServer {
     fileprivate func handle(_ req: ShareRequest) async -> ShareResponse {
         noteClient(req.peer)
         let parts = req.path.split(separator: "/").map(String.init)
-        guard parts.count >= 2, "/" + parts[0] == MediaShare.apiPrefix, req.method == "GET" else { return .status(404) }
+        guard parts.count >= 2, "/" + parts[0] == MediaShare.apiPrefix else { return .status(404) }
+        if parts[1] == "watch", req.method == "POST" { return await watchSync(req.body, from: req.peer) }
+        guard req.method == "GET" else { return .status(404) }
         let dm = DownloadManager.shared
         switch (parts[1], parts.count) {
         case ("library", 2):
@@ -152,6 +154,19 @@ public final class ShareServer {
         }
     }
 
+    /// The other device sends its recent watch history; the newest of each
+    /// title is kept on both sides (only for the same Jellyfin user).
+    private func watchSync(_ body: Data, from peer: String) async -> ShareResponse {
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        guard let theirs = try? d.decode(WatchSyncPayload.self, from: body) else { return .status(400) }
+        guard let me = Session.shared.current, me.userId == theirs.userId else { return .status(409) }
+        await WatchLedger.shared.merge(theirs.entries, from: "device at \(peer)")
+        let mine = WatchSyncPayload(userId: me.userId, serverId: me.serverId, entries: WatchLedger.shared.recent())
+        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601
+        guard let data = try? e.encode(mine) else { return .status(500) }
+        return .data(data, type: "application/json")
+    }
+
     static func mimeType(_ ext: String) -> String {
         switch ext.lowercased() {
         case "mp4", "m4v": return "video/mp4"
@@ -171,6 +186,7 @@ struct ShareRequest: Sendable {
     let query: [String: String]
     let headers: [String: String]
     let peer: String
+    var body = Data()
 }
 
 enum ShareResponse: Sendable {
@@ -264,10 +280,32 @@ final class ShareHTTPConnection: @unchecked Sendable {
             return respond(.status(401), keepAlive: false)
         }
         let range = headers["range"]
-        let req = ShareRequest(method: method, path: path, query: query, headers: headers, peer: peer)
-        Task {
-            let res = await handler(req)
-            queue.async { self.respond(res, range: range, keepAlive: keepAlive) }
+        var req = ShareRequest(method: method, path: path, query: query, headers: headers, peer: peer)
+        let length = Int(headers["content-length"] ?? "") ?? 0
+        guard length <= 4_000_000 else { return respond(.status(413), keepAlive: false) }
+        readBody(length) { [weak self] body in
+            guard let self else { return }
+            req.body = body
+            let r = req
+            Task {
+                let res = await self.handler(r)
+                self.queue.async { self.respond(res, range: range, keepAlive: keepAlive) }
+            }
+        }
+    }
+
+    /// Reads a request body of `length` bytes (part may already be buffered).
+    private func readBody(_ length: Int, done: @escaping (Data) -> Void) {
+        if buffer.count >= length {
+            let body = Data(buffer.prefix(length))
+            buffer.removeFirst(length)
+            return done(body)
+        }
+        nw.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, finished, error in
+            guard let self else { return }
+            if let data { self.buffer.append(data) }
+            if error != nil || (finished && (data?.isEmpty ?? true)) { return self.close() }
+            self.readBody(length, done: done)
         }
     }
 

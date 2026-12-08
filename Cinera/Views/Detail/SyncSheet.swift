@@ -42,6 +42,7 @@ struct SyncSheet: View {
     @State private var nextCount = 5
     @State private var quality = DownloadManager.shared.defaultQuality
     @State private var keepSynced = false
+    @State private var removeWatched = false
     @State private var allEpisodes: [BaseItem] = []
     @State private var loading = true
     @State private var busy = false
@@ -123,19 +124,21 @@ struct SyncSheet: View {
 
                 if mode != .episodes {
                     Section {
-                        Toggle(isOn: Binding(get: { keepSynced && pro }, set: { v in
-                            if pro { keepSynced = v } else { showPaywall = true }
-                        })) {
-                            HStack {
-                                Label("Smart Sync", systemImage: "arrow.triangle.2.circlepath")
-                                if !pro { ProBadge() }
-                            }
-                        }
+                        proToggle("Keep in Sync", icon: "arrow.triangle.2.circlepath", value: $keepSynced)
+                        proToggle("Remove When Watched", icon: "arrow.3.trianglepath", value: $removeWatched)
+                    } header: {
+                        Text("Smart Sync")
                     } footer: {
-                        Text(mode == .nextN || mode == .unwatched
-                             ? "New episodes download automatically and watched ones are removed to save space."
-                             : "New episodes download automatically as they're added to your server.")
+                        Text(smartSyncFooter)
                     }
+                }
+                if DownloadManager.shared.rules[series.id] != nil {
+                    Section {
+                        Button("Stop Syncing This Show", role: .destructive) {
+                            DownloadManager.shared.removeRule(seriesId: series.id)
+                            dismiss()
+                        }
+                    } footer: { Text("Episodes already here stay until you delete them.") }
                 }
 
                 if let error {
@@ -159,10 +162,37 @@ struct SyncSheet: View {
                 chosenSeasons = Set(config.preselectedSeasons)
             }
             if let rule = DownloadManager.shared.rules[series.id] {
-                keepSynced = true
+                keepSynced = rule.downloadsNew
+                removeWatched = rule.deleteWatched
                 quality = rule.quality
                 if let n = rule.limit { mode = .nextN; nextCount = n }
                 else if rule.unwatchedOnly { mode = .unwatched }
+                else if let s = rule.seasonIds { mode = .seasons; chosenSeasons = Set(s) }
+                else { mode = .all }
+            }
+        }
+    }
+
+    private var smartSyncFooter: String {
+        var parts = [keepSynced ? "New episodes download as they're added to your server."
+                                : "Keep in Sync downloads new episodes as they're added to your server."]
+        if mode == .nextN {
+            parts.append(removeWatched
+                         ? "Watched episodes are removed and the next ones download, so \(nextCount) are always ready."
+                         : "Remove When Watched cycles through the show: watched episodes go and the next ones download.")
+        } else {
+            parts.append("Remove When Watched deletes episodes once you've watched them.")
+        }
+        return parts.joined(separator: " ")
+    }
+
+    private func proToggle(_ title: String, icon: String, value: Binding<Bool>) -> some View {
+        Toggle(isOn: Binding(get: { value.wrappedValue && pro }, set: { v in
+            if pro { value.wrappedValue = v } else { showPaywall = true }
+        })) {
+            HStack {
+                Label(title, systemImage: icon)
+                if !pro { ProBadge() }
             }
         }
     }
@@ -192,8 +222,8 @@ struct SyncSheet: View {
                 }
                 .font(.footnote.weight(.medium))
             }
-            PrimaryButton(title: sel.isEmpty && keepSynced ? "Save Smart Sync" : "Download", icon: "arrow.down",
-                          busy: busy, disabled: loading || (sel.isEmpty && !keepSynced)) {
+            PrimaryButton(title: sel.isEmpty && (keepSynced || removeWatched) ? "Save Smart Sync" : "Download", icon: "arrow.down",
+                          busy: busy, disabled: loading || (sel.isEmpty && !keepSynced && !removeWatched)) {
                 Task { await start() }
             }
         }
@@ -221,11 +251,13 @@ struct SyncSheet: View {
         case .episodes: scope = .episodes(selection)
         }
         do {
+            let keep = keepSynced && pro && mode != .episodes
+            let remove = removeWatched && pro && mode != .episodes
             try await DownloadManager.shared.sync(
                 SyncRequest(seriesId: series.id, scope: scope, unwatchedOnly: unwatched, limit: limit,
-                            quality: quality, keepSynced: keepSynced && pro && mode != .episodes),
+                            quality: quality, keepSynced: keep, removeWatched: remove),
                 series: series)
-            if !keepSynced { DownloadManager.shared.removeRule(seriesId: series.id) }
+            if !keep && !remove { DownloadManager.shared.removeRule(seriesId: series.id) }
             dismiss()
         } catch {
             self.error = error.localizedDescription

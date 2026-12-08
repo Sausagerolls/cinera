@@ -133,7 +133,7 @@ struct CustomRowEditor: View {
             }
             .task {
                 guard let client = Session.shared.client else { return }
-                genres = (try? await client.genres(parentId: row.libraryId, types: row.types)) ?? []
+                genres = await client.allGenres(parentId: row.libraryId, types: row.types)
                 playlists = (try? await client.playlists()) ?? []
             }
         }

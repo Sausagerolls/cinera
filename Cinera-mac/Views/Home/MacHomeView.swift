@@ -446,7 +446,7 @@ struct MacCustomRowEditor: View {
         }
         .frame(width: 440, height: 520)
         .task {
-            genres = (try? await Session.shared.client?.genres(parentId: row.libraryId, types: row.types)) ?? []
+            genres = await Session.shared.client?.allGenres(parentId: row.libraryId, types: row.types) ?? []
             playlists = (try? await Session.shared.client?.playlists()) ?? []
         }
     }

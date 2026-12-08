@@ -525,6 +525,27 @@ public struct JellyfinClient: Sendable {
         try await get("/Items/\(id)/SpecialFeatures", ["userId": try uid, "fields": ItemFields.episode])
     }
 
+    /// Genres and ratings worked out from the items themselves, so a genre
+    /// shows as soon as a title has it (the /Genres list only gains it after
+    /// the server's next library scan).
+    public func itemFilters(parentId: String?, types: [ItemKind]) async throws -> (genres: [String], ratings: [String]) {
+        struct R: Decodable { let genres: [String]?; let officialRatings: [String]? }
+        let r: R = try await get("/Items/Filters", [
+            "userId": try uid, "parentId": parentId,
+            "includeItemTypes": types.map(\.rawValue).joined(separator: ","),
+        ])
+        return (r.genres ?? [], r.officialRatings ?? [])
+    }
+
+    /// Every genre in a library: the server's list plus any on titles that
+    /// the server hasn't listed yet.
+    public func allGenres(parentId: String?, types: [ItemKind]) async -> [String] {
+        async let listed = try? genres(parentId: parentId, types: types)
+        async let used = try? itemFilters(parentId: parentId, types: types)
+        let all = Set((await listed ?? []) + ((await used)?.genres ?? []))
+        return all.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
     public func officialRatings(parentId: String?) async throws -> [String] {
         struct R: Decodable { let officialRatings: [String]? }
         let r: R = try await get("/Items/Filters", ["userId": try uid, "parentId": parentId])
@@ -874,6 +895,12 @@ public struct JellyfinClient: Sendable {
     /// Attaches a subtitle file to a title on the server.
     public func uploadSubtitle(itemId: String, _ body: UploadSubtitle) async throws {
         _ = try await send(try request("POST", "/Videos/\(itemId)/Subtitles", body: try JellyfinCoding.encoder.encode(body)))
+    }
+
+    /// Tells the server a conversion is still wanted (it stops conversions
+    /// it hears nothing about for a while).
+    public func pingTranscode(playSessionId: String) async {
+        _ = try? await send(try request("POST", "/Sessions/Playing/Ping", ["playSessionId": playSessionId]))
     }
 
     public func stopTranscode(playSessionId: String) async {

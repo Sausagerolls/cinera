@@ -1,5 +1,6 @@
 import Foundation
 import MediaPlayer
+import AVFoundation
 #if canImport(UIKit)
 import UIKit
 #else
@@ -21,6 +22,9 @@ enum NowPlaying {
         lastUpdate = .distantPast
     }
 
+    /// Playback ended: give up the system media controls entirely, so
+    /// Control Centre (and the Mac's Now Playing) drops Cinera instead of
+    /// showing an empty entry labelled with the bundle id.
     static func clear() {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         #if os(macOS)
@@ -29,6 +33,20 @@ enum NowPlaying {
         controller = nil
         artworkFor = nil
         artwork = nil
+        unregisterCommands()
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
+    }
+
+    private static func unregisterCommands() {
+        guard registered else { return }
+        registered = false
+        let c = MPRemoteCommandCenter.shared()
+        for cmd in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand, c.skipForwardCommand,
+                    c.skipBackwardCommand, c.changePlaybackPositionCommand, c.nextTrackCommand] as [MPRemoteCommand] {
+            cmd.removeTarget(nil)
+        }
     }
 
     /// Called from the player's tick; throttled. The system extrapolates

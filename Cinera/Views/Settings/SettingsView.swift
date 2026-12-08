@@ -8,6 +8,8 @@ struct SettingsView: View {
     @AppStorage(CloudServerSync.enabledKey) private var cloudSync = true
     @AppStorage(CloudSettings.enabledKey) private var cloudSettings = true
     @State private var addingAccount = false
+    @State private var pinFor: Account?
+    @State private var pinSettingsFor: Account?
     private var session: Session { Session.shared }
     private var pro: ProStore { ProStore.shared }
 
@@ -34,7 +36,9 @@ struct SettingsView: View {
 
             Section {
                 ForEach(session.accounts) { a in
-                    Button { session.switchTo(a) } label: {
+                    Button {
+                        if a.id != session.current?.id, ProfileLock.shared.hasPin(a) { pinFor = a } else { session.switchTo(a) }
+                    } label: {
                         HStack(spacing: 12) {
                             UserAvatar(a, size: 34)
                             VStack(alignment: .leading, spacing: 1) {
@@ -49,6 +53,7 @@ struct SettingsView: View {
                     }
                     .swipeActions {
                         Button("Remove", role: .destructive) { session.remove(a) }
+                        Button { pinSettingsFor = a } label: { Label("PIN", systemImage: "lock") }.tint(.indigo)
                     }
                 }
                 Button { addingAccount = true } label: {
@@ -164,6 +169,8 @@ struct SettingsView: View {
         .sheet(isPresented: $showPaywall) { PaywallView() }
         .sheet(isPresented: $editingHome) { HomeEditView() }
         .sheet(isPresented: $addingAccount) { NavigationStack { ConnectView(adding: true) } }
+        .sheet(item: $pinFor) { a in ProfilePinPrompt(account: a) { session.switchTo(a) }.presentationDetents([.medium]) }
+        .sheet(item: $pinSettingsFor) { a in ProfilePinSettings(account: a) }
         .confirmationDialog("Sign out of \(session.serverName ?? "this server")?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign Out", role: .destructive) { session.signOut() }
         } message: {
@@ -373,8 +380,8 @@ struct DownloadSettingsView: View {
                     }
                 }
                 .disabled(!ProStore.shared.isPro)
-                if dl.rules.isEmpty {
-                    Text("Turn on Smart Sync from a show's download options to keep its next episodes ready.")
+                if dl.rules.isEmpty && dl.playlistRules.isEmpty {
+                    Text("Turn on Smart Sync from a show's or playlist's download options to keep its next episodes ready.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 ForEach(Array(dl.rules.values)) { rule in
@@ -383,6 +390,13 @@ struct DownloadSettingsView: View {
                         Text(rule.summary).font(.caption).foregroundStyle(.secondary)
                     }
                     .swipeActions { Button("Stop", role: .destructive) { dl.removeRule(seriesId: rule.seriesId) } }
+                }
+                ForEach(Array(dl.playlistRules.values)) { rule in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(rule.name, systemImage: "music.note.list")
+                        Text(rule.summary).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .swipeActions { Button("Stop", role: .destructive) { dl.removePlaylistRule(rule.playlistId) } }
                 }
             }
             Section {

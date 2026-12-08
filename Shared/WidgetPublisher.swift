@@ -13,9 +13,34 @@ enum WidgetPublisher {
 
     /// Changes when anything the widgets show changes.
     static var key: String {
+        let ids = items().prefix(8).map { "\($0.0.id):\(Int(($0.0.progress ?? 0) * 100))" }
+        return "\(Session.shared.current?.id ?? "-")|\(Connectivity.shared.isOffline)|" + ids.joined(separator: ",")
+    }
+
+    /// What to show: the server's Continue Watching and Next Up, or offline,
+    /// what's downloaded (part-watched first, then the next unwatched
+    /// episode of each show and unwatched films).
+    private static func items() -> [(BaseItem, Bool)] {
+        var seen = Set<String>()
+        var out: [(BaseItem, Bool)] = []
+        if Connectivity.shared.isOffline {
+            let dl = DownloadManager.shared
+            let done = dl.records.values.filter(\.isComplete).map(\.item)
+            let started = done.filter { $0.progress != nil }
+                .sorted { ($0.userData?.lastPlayedDate ?? .distantPast) > ($1.userData?.lastPlayedDate ?? .distantPast) }
+            for i in started where seen.insert(i.seriesId ?? i.id).inserted { out.append((i, false)) }
+            let unwatched = done.filter { !$0.isPlayed && $0.progress == nil }
+                .sorted { a, b in
+                    if a.seriesId != b.seriesId { return (a.userData?.lastPlayedDate ?? .distantPast) > (b.userData?.lastPlayedDate ?? .distantPast) }
+                    return (a.parentIndexNumber ?? 0, a.indexNumber ?? 0) < (b.parentIndexNumber ?? 0, b.indexNumber ?? 0)
+                }
+            for i in unwatched where seen.insert(i.seriesId ?? i.id).inserted { out.append((i, true)) }
+            return out
+        }
         let lib = LibraryStore.shared
-        let ids = (lib.continueWatching + lib.nextUp).prefix(8).map { "\($0.id):\(Int(($0.progress ?? 0) * 100))" }
-        return "\(Session.shared.current?.id ?? "-")|" + ids.joined(separator: ",")
+        for i in lib.continueWatching where seen.insert(i.seriesId ?? i.id).inserted { out.append((i, false)) }
+        for i in lib.nextUp where seen.insert(i.seriesId ?? i.id).inserted { out.append((i, true)) }
+        return out
     }
 
     static func publish() {
@@ -29,17 +54,12 @@ enum WidgetPublisher {
     private static func write() async {
         guard let folder = WidgetSnapshot.folder else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        guard Session.shared.current != nil else {
+        guard Session.shared.current != nil || Session.shared.browsingDownloads else {
             WidgetSnapshot(updated: Date(), signedIn: false, entries: []).save()
             WidgetCenter.shared.reloadAllTimelines()
             return
         }
-        let lib = LibraryStore.shared
-        var seen = Set<String>()
-        var items: [(BaseItem, Bool)] = []
-        for i in lib.continueWatching where seen.insert(i.seriesId ?? i.id).inserted { items.append((i, false)) }
-        for i in lib.nextUp where seen.insert(i.seriesId ?? i.id).inserted { items.append((i, true)) }
-        items = Array(items.prefix(6))
+        let items = Array(items().prefix(6))
 
         var entries: [WidgetSnapshot.Entry] = []
         var keep = Set<String>(["snapshot.json"])
