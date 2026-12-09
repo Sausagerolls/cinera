@@ -1006,6 +1006,31 @@ public final class DownloadManager {
         }
     }
 
+    /// Retries waiting on an in-app timer never fire once iOS suspends the
+    /// app. Start them now on the background session, timed to begin when
+    /// the retry is due.
+    @ObservationIgnored private var startEarly: Set<String> = []
+
+    func startWaitingRetries() {
+        let waiting = records.values.filter { $0.state == .queued && ($0.retryAt ?? .distantPast) > Date() }.map(\.id)
+        guard !waiting.isEmpty else { return }
+        startEarly.formUnion(waiting)
+        DebugLog.write("[Download] \(waiting.count) retries handed to the background session")
+        #if os(iOS)
+        // A few seconds to ask the server for each file before suspension.
+        if backgroundGrace == .invalid {
+            backgroundGrace = UIApplication.shared.beginBackgroundTask(withName: "Cinera retries") { [weak self] in
+                MainActor.assumeIsolated { self?.endGrace() }
+            }
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(20))
+                self?.endGrace()
+            }
+        }
+        #endif
+        pump()
+    }
+
     /// Waiting for an automatic retry: when, and which attempt.
     public func retryInfo(_ r: DownloadRecord) -> (at: Date, attempt: Int)? {
         guard r.state == .queued, let at = r.retryAt, at > Date() else { return nil }
@@ -1156,7 +1181,7 @@ public final class DownloadManager {
         let running = records.values.filter { $0.state == .preparing || $0.state == .downloading }.count
         guard running < maxConcurrent else { return }
         let now = Date()
-        let next = records.values.filter { $0.state == .queued && ($0.retryAt ?? .distantPast) <= now }
+        let next = records.values.filter { $0.state == .queued && (($0.retryAt ?? .distantPast) <= now || startEarly.contains($0.id)) }
             .sorted { $0.addedAt < $1.addedAt }
         var held: Set<String> = []
         var committed = committedBytes
@@ -1225,6 +1250,9 @@ public final class DownloadManager {
             let foreground = usingForeground.contains(id)
             let task = (foreground ? foregroundSession : session).downloadTask(with: req)
             task.taskDescription = id
+            if startEarly.remove(id) != nil, !foreground, let at = records[id]?.retryAt, at > Date() {
+                task.earliestBeginDate = at
+            }
             tasks[id] = task
             startedAt[id] = Date()
             DebugLog.write("[Download] start \(id) \(ext) quality=\(record.quality.rawValue) \(foreground ? "foreground" : "background")")
@@ -1351,7 +1379,7 @@ public final class DownloadManager {
     /// iOS allows and pick up again when the app comes back.
     public func appWillLeaveForeground() {
         let active = usingForeground.filter { tasks[$0] != nil }
-        guard !active.isEmpty else { return }
+        guard !active.isEmpty else { startWaitingRetries(); return }
         // Only move transfers the server can resume part-way (byte ranges);
         // live conversions keep running for as long as iOS allows instead of
         // starting over.
@@ -1359,7 +1387,24 @@ public final class DownloadManager {
             let r = tasks[id]?.response as? HTTPURLResponse
             return (r?.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased() == "bytes"
         }
-        for id in active.subtracting(moving) { DebugLog.write("[Download] \(id) live conversion, continuing while allowed") }
+        // Live conversions can't resume part-way, and a normal transfer dies
+        // once iOS suspends the app ("server stopped responding" on return).
+        // Start them again on the background session, which keeps going.
+        for id in active.subtracting(moving) {
+            guard let old = tasks[id], let req = old.originalRequest else { continue }
+            old.cancel()
+            let t = session.downloadTask(with: req)
+            t.taskDescription = id
+            tasks[id] = t
+            startedAt[id] = Date()
+            usingForeground.remove(id)
+            records[id]?.bytesWritten = 0
+            records[id]?.progress = 0
+            t.resume()
+            DebugLog.write("[Download] \(id) live conversion restarted on background session")
+        }
+        startWaitingRetries()
+        save()
         if backgroundGrace == .invalid {
             backgroundGrace = UIApplication.shared.beginBackgroundTask(withName: "Cinera downloads") { [weak self] in
                 MainActor.assumeIsolated { self?.endGrace() }
@@ -1407,10 +1452,18 @@ public final class DownloadManager {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(15))
                 guard let self else { return }
-                let stuck = self.records.values.filter { r in
+                // Conversions can take a few minutes to send their first byte;
+                // the background session gets there on its own, and a normal
+                // transfer only helps while the app stays on screen.
+                #if os(iOS)
+                let onScreen = UIApplication.shared.applicationState == .active
+                #else
+                let onScreen = true
+                #endif
+                let stuck = !onScreen ? [] : self.records.values.filter { r in
                     r.state == .downloading && r.bytesWritten == 0 && !self.usingForeground.contains(r.id)
                         && self.tasks[r.id]?.state == .running
-                        && (self.startedAt[r.id].map { Date().timeIntervalSince($0) > 40 } ?? false)
+                        && (self.startedAt[r.id].map { Date().timeIntervalSince($0) > 180 } ?? false)
                 }
                 for r in stuck {
                     DebugLog.write("[Download] \(r.id) stuck at 0 bytes, retrying on foreground session")

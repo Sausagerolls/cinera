@@ -20,6 +20,11 @@ struct LibraryView: View {
         _browser = State(initialValue: LibraryBrowser(libraryIds: libraries.map(\.id), types: types))
     }
 
+    /// Films or TV pages get Collections and Playlists buttons.
+    private var groupingKind: ItemKind? {
+        types == [.movie] ? .movie : types == [.series] ? .series : nil
+    }
+
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: hSize == .regular ? 150 : 104, maximum: 200), spacing: 14, alignment: .top)]
     }
@@ -50,6 +55,7 @@ struct LibraryView: View {
         .sheet(isPresented: $showFilters) { LibraryFilterSheet(browser: browser).presentationDetents([.medium, .large]) }
 
         .task(id: libraries.map(\.id)) { await browser.loadIfNeeded() }
+        .task { if groupingKind != nil { await LibraryStore.shared.loadGroupings() } }
         .onChange(of: Connectivity.shared.isOffline) { _, _ in browser.reload() }
         // Offline lists come from downloads: follow removals straight away.
         .onChange(of: DownloadManager.shared.records.count) { _, _ in if Connectivity.shared.isOffline { browser.reload() } }
@@ -66,17 +72,28 @@ struct LibraryView: View {
     private var grid: some View {
         ScrollViewReader { proxy in
         ScrollView {
-            if types == [.movie] && !Connectivity.shared.isOffline {
-                HStack(spacing: 12) {
-                    NavigationLink(value: LibraryLink(title: "Collections", libraries: [], types: [.boxSet])) {
-                        LinkTile(title: "Collections", icon: "square.stack.fill")
+            if let kind = groupingKind, !Connectivity.shared.isOffline {
+                // Only collections and playlists holding this page's kind,
+                // and each button only when there are some.
+                let store = LibraryStore.shared
+                let cols = store.collections(containing: kind) ?? []
+                let lists = store.playlists(containing: kind) ?? []
+                if !cols.isEmpty || !lists.isEmpty {
+                    HStack(spacing: 12) {
+                        if !cols.isEmpty {
+                            NavigationLink(value: KindGroupRoute(kind: kind, playlists: false)) {
+                                LinkTile(title: "Collections", icon: "square.stack.fill")
+                            }
+                        }
+                        if !lists.isEmpty {
+                            NavigationLink(value: KindGroupRoute(kind: kind, playlists: true)) {
+                                LinkTile(title: "Playlists", icon: "music.note.list")
+                            }
+                        }
                     }
-                    NavigationLink(value: PlaylistsRoute()) {
-                        LinkTile(title: "Playlists", icon: "music.note.list")
-                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 20)
             }
             if !browser.genres.isEmpty {
                 genreBar
@@ -235,6 +252,57 @@ struct LibraryFilterSheet: View {
 }
 
 struct PlaylistsRoute: Hashable {}
+/// Collections or playlists holding films or TV.
+struct KindGroupRoute: Hashable {
+    let kind: ItemKind
+    let playlists: Bool
+}
+
+struct KindGroupView: View {
+    let route: KindGroupRoute
+    @Environment(\.horizontalSizeClass) private var hSize
+
+    private var items: [BaseItem] {
+        let s = LibraryStore.shared
+        return (route.playlists ? s.playlists(containing: route.kind) : s.collections(containing: route.kind)) ?? []
+    }
+    private var title: String {
+        (route.kind == .movie ? "Film " : "TV ") + (route.playlists ? "Playlists" : "Collections")
+    }
+
+    var body: some View {
+        ScrollView {
+            if route.playlists {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: hSize == .regular ? 260 : 160), spacing: 16, alignment: .top)], spacing: 20) {
+                    ForEach(items) { p in
+                        GeometryReader { g in
+                            NavigationLink(value: p) { PlaylistCard(playlist: p, width: g.size.width) }.buttonStyle(PressScaleStyle())
+                        }
+                        .aspectRatio(16 / 13, contentMode: .fit)
+                    }
+                }
+                .padding(20)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: hSize == .regular ? 150 : 104, maximum: 200), spacing: 14, alignment: .top)],
+                          spacing: 20) {
+                    ForEach(items) { item in
+                        GeometryReader { g in
+                            NavigationLink(value: item) { PosterCard(item, width: g.size.width) }
+                                .buttonStyle(PressScaleStyle())
+                                .contextMenu { ItemMenu(item: item) }
+                        }
+                        .aspectRatio(2 / 3.5, contentMode: .fit)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+            }
+        }
+        .navigationTitle(title)
+        .refreshable { await LibraryStore.shared.loadGroupings(force: true) }
+        .task { await LibraryStore.shared.loadGroupings() }
+    }
+}
 
 private struct LinkTile: View {
     let title: String

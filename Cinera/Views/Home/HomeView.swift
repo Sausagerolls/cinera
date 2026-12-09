@@ -134,13 +134,14 @@ struct HomeView: View {
             }
         case .custom:
             if let row = section.custom, ProStore.shared.isPro {
-                posterRail(row.title, library.customRows[row.id] ?? [])
+                posterRail(row.title, library.customRows[row.id] ?? [], episodesLandscape: true)
             }
         case .favourites:
             posterRail(section.kind.title, library.favourites)
         case .downloads:
             let items = downloads.downloadedMovies.filter(\.isComplete).map(\.item) + downloads.downloadedSeries
             posterRail(section.kind.title, Array(items.prefix(20)))
+                .environment(\.badgeCountsDownloads, true)
         case .library:
             if let id = section.libraryId, let lib = library.libraries.first(where: { $0.id == id }),
                LibraryVisibility.shared.isVisible(id) {
@@ -167,7 +168,10 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func posterRail(_ title: String, _ items: [BaseItem], seeAll: LibraryLink? = nil) -> some View {
+    /// `episodesLandscape`: episodes show as stills (with spoiler hiding),
+    /// everything else as posters (custom rows mix both).
+    private func posterRail(_ title: String, _ items: [BaseItem], seeAll: LibraryLink? = nil,
+                            episodesLandscape: Bool = false) -> some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 RailHeader(title: title, seeAll: seeAll)
@@ -175,8 +179,12 @@ struct HomeView: View {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(items) { item in
                             NavigationLink(value: item) {
-                                PosterCard(item, width: posterWidth)
-                                    .zoomSource(item.id, zoom)
+                                if episodesLandscape && item.isEpisode {
+                                    LandscapeCard(item, width: landscapeWidth).zoomSource(item.id, zoom)
+                                } else {
+                                    PosterCard(item, width: posterWidth)
+                                        .zoomSource(item.id, zoom)
+                                }
                             }
                             .buttonStyle(PressScaleStyle())
                             .contextMenu { ItemMenu(item: item) }

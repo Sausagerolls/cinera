@@ -395,6 +395,12 @@ struct TabStack<Content: View>: View {
                 .navigationDestination(for: DownloadsRoute.self) { _ in
                     DownloadsView().background(CineraBackground())
                 }
+                .navigationDestination(for: KindGroupRoute.self) { r in
+                    KindGroupView(route: r).background(CineraBackground())
+                }
+                .navigationDestination(for: SeriesDownloadsRoute.self) { r in
+                    SeriesDownloadsView(series: r.series).background(CineraBackground())
+                }
                 .navigationDestination(for: PlaylistsRoute.self) { _ in
                     PlaylistsView().background(CineraBackground())
                 }
@@ -428,6 +434,7 @@ struct TabStack<Content: View>: View {
 }
 
 struct DownloadsRoute: Hashable {}
+struct SeriesDownloadsRoute: Hashable { let series: BaseItem }
 struct HistoryRoute: Hashable {}
 struct ServerRoute: Hashable {}
 

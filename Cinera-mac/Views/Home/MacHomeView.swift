@@ -86,7 +86,7 @@ struct MacHomeView: View {
                     seeAll: MacLibraryLink(title: "Collections", libraries: [], types: [.boxSet]))
         case .custom:
             if let row = s.custom, ProStore.shared.isPro {
-                MacRail(title: row.title, items: library.customRows[row.id] ?? [], style: .poster)
+                MacRail(title: row.title, items: library.customRows[row.id] ?? [], style: .mixed)
             }
         case .playlists:
             if !library.playlists.isEmpty {
@@ -96,6 +96,7 @@ struct MacHomeView: View {
         case .favourites: MacRail(title: s.kind.title, items: library.favourites, style: .poster)
         case .downloads:
             MacRail(title: s.kind.title, items: dl.downloadedMovies.filter(\.isComplete).map(\.item) + dl.downloadedSeries, style: .poster)
+                .environment(\.badgeCountsDownloads, true)
         case .library:
             if let id = s.libraryId, let lib = library.libraries.first(where: { $0.id == id }), LibraryVisibility.shared.isVisible(id) {
                 MacRail(title: "Latest in \(lib.displayName)", items: library.latestByLibrary[id] ?? [], style: .poster,
@@ -115,7 +116,8 @@ struct MacHomeView: View {
 
 /// Horizontal rail with paging arrows (pointer users don't swipe).
 struct MacRail: View {
-    enum Style { case poster, landscape }
+    /// `mixed`: episodes as stills (spoiler hiding applies), the rest as posters.
+    enum Style { case poster, landscape, mixed }
     let title: String
     let items: [BaseItem]
     let style: Style
@@ -211,6 +213,8 @@ struct MacRail: View {
                     switch style {
                     case .poster: PosterCard(item, width: 160)
                     case .landscape: LandscapeCard(item, width: 300)
+                    case .mixed:
+                        if item.isEpisode { LandscapeCard(item, width: 300) } else { PosterCard(item, width: 160) }
                     }
                 }
             }

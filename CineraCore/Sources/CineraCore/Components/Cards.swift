@@ -30,12 +30,42 @@ public struct QualityBadge: View {
 }
 
 /// Top-right corner marker: watched tick, unwatched count or downloaded.
+public extension EnvironmentValues {
+    /// Rows of downloads: a show's badge counts its downloaded episodes
+    /// instead of its unwatched ones.
+    @Entry var badgeCountsDownloads = false
+}
+
 public struct CornerBadge: View {
     let item: BaseItem
+    @Environment(\.badgeCountsDownloads) private var countsDownloads
     public init(_ item: BaseItem) { self.item = item }
 
     public var body: some View {
         let dl = DownloadManager.shared
+        if countsDownloads && item.isSeries {
+            let n = dl.downloadedCount(forSeries: item.id)
+            if n > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 9, weight: .heavy))
+                    Text("\(n)")
+                        .font(.caption2.weight(.heavy))
+                        .monospacedDigit()
+                }
+                .padding(.horizontal, 6)
+                .frame(minWidth: 20, minHeight: 20)
+                .background(Color.cineraAccent, in: Capsule())
+                .foregroundStyle(Color.onCineraAccent)
+                .accessibilityLabel("\(n) episode\(n == 1 ? "" : "s") downloaded")
+                .padding(6)
+            }
+        } else {
+            standard(dl)
+        }
+    }
+
+    private func standard(_ dl: DownloadManager) -> some View {
         HStack(spacing: 4) {
             if dl.isDownloaded(item.id) || (item.isSeries && dl.downloadedCount(forSeries: item.id) > 0) {
                 Image(systemName: "arrow.down.circle.fill")

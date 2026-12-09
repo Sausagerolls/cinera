@@ -5,8 +5,6 @@ struct SettingsView: View {
     @State private var showPaywall = false
     @State private var confirmSignOut = false
     @State private var editingHome = false
-    @AppStorage(CloudServerSync.enabledKey) private var cloudSync = true
-    @AppStorage(CloudSettings.enabledKey) private var cloudSettings = true
     @State private var addingAccount = false
     @State private var pinFor: Account?
     @State private var pinSettingsFor: Account?
@@ -64,24 +62,11 @@ struct SettingsView: View {
                 Text("Add other users on your server for free. A second server needs Cinera Pro.")
             }
 
-            Section("iCloud") {
-                Toggle(isOn: $cloudSync) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Remember Accounts")
-                        Text("Sign in automatically on your other devices").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .onChange(of: cloudSync) { _, on in if !on { session.forgetCloudServer() } }
-                Toggle(isOn: $cloudSettings) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Sync Settings")
-                        Text("Home layout, playback and appearance").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-
+            // Things to browse and watch.
             Section {
-                NavigationLink { DownloadsView().background(CineraBackground()) } label: {
+                // Value links: mixing view links into the tab's path-based
+                // stack made opening a title from these pages pop back.
+                NavigationLink(value: DownloadsRoute()) {
                     HStack {
                         SettingsRow(icon: "arrow.down.circle.fill", tint: .green, title: "Downloads")
                         let active = DownloadManager.shared.activeDownloads.count
@@ -91,10 +76,24 @@ struct SettingsView: View {
                         }
                     }
                 }
+                if !Connectivity.shared.isOffline {
+                    NavigationLink(value: PlaylistsRoute()) {
+                        SettingsRow(icon: "music.note.list", tint: .pink, title: "Playlists")
+                    }
+                    NavigationLink(value: LibraryLink(title: "Collections", libraries: [], types: [.boxSet])) {
+                        SettingsRow(icon: "square.stack.fill", tint: .purple, title: "Collections")
+                    }
+                }
+                NavigationLink { HistoryPage().background(CineraBackground()) } label: {
+                    SettingsRow(icon: "clock.arrow.circlepath", tint: .orange, title: "Watch History")
+                }
+                NavigationLink { StatsView() } label: {
+                    SettingsRow(icon: "chart.bar.xaxis", tint: .indigo, title: "Watch Stats", pro: !pro.isPro)
+                }
                 Toggle(isOn: Binding(get: { Connectivity.shared.offlineMode }, set: { Connectivity.shared.offlineMode = $0 })) {
                     SettingsRow(icon: "airplane", tint: .orange, title: "Offline Mode")
                 }
-            } footer: {
+            } header: { Text("Library") } footer: {
                 Text("Offline Mode shows only what's downloaded and stops talking to your server. Downloads also appear in Films and TV Shows automatically when you lose your connection.")
             }
 
@@ -116,7 +115,7 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
                 NavigationLink { LibrariesSettingsView() } label: {
-                    SettingsRow(icon: "rectangle.stack", tint: .purple, title: "Libraries")
+                    SettingsRow(icon: "rectangle.stack", tint: .purple, title: "Libraries & Spoilers")
                 }
                 NavigationLink { AppearanceSettingsView() } label: {
                     SettingsRow(icon: "paintpalette", tint: .pink, title: "Appearance")
@@ -126,13 +125,7 @@ struct SettingsView: View {
                 }
             }
 
-            Section("More") {
-                NavigationLink { HistoryPage().background(CineraBackground()) } label: {
-                    SettingsRow(icon: "clock.arrow.circlepath", tint: .orange, title: "Watch History")
-                }
-                NavigationLink { StatsView() } label: {
-                    SettingsRow(icon: "chart.bar.xaxis", tint: .indigo, title: "Watch Stats", pro: !pro.isPro)
-                }
+            Section("Server") {
                 NavigationLink { QuickConnectApproveView() } label: {
                     SettingsRow(icon: "qrcode", tint: .teal, title: "Approve a Quick Connect Code")
                 }
@@ -141,6 +134,9 @@ struct SettingsView: View {
                         SettingsRow(icon: "server.rack", tint: .blue, title: "Server Dashboard")
                     }
                 }
+            }
+
+            Section {
                 NavigationLink { AdvancedSettingsView() } label: {
                     SettingsRow(icon: "wrench.and.screwdriver", tint: .gray, title: "Advanced")
                 }
@@ -663,8 +659,26 @@ struct AccessibilitySettingsView: View {
 }
 
 struct AdvancedSettingsView: View {
+    @AppStorage(CloudServerSync.enabledKey) private var cloudSync = true
+    @AppStorage(CloudSettings.enabledKey) private var cloudSettings = true
+
     var body: some View {
         Form {
+            Section("iCloud") {
+                Toggle(isOn: $cloudSync) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Remember Accounts")
+                        Text("Sign in automatically on your other devices").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: cloudSync) { _, on in if !on { Session.shared.forgetCloudServer() } }
+                Toggle(isOn: $cloudSettings) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Sync Settings")
+                        Text("Home layout, playback and appearance").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
             ParentalControlsSettings()
             Section("Privacy") {
                 Toggle("Show in Spotlight Search", isOn: Binding(get: { SpotlightIndex.isEnabled }, set: { SpotlightIndex.isEnabled = $0 }))

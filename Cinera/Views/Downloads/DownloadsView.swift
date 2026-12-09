@@ -110,9 +110,7 @@ struct DownloadsView: View {
                     if !shows.isEmpty {
                         Section("TV Shows") {
                             ForEach(shows) { s in
-                                NavigationLink {
-                                    SeriesDownloadsView(series: s).background(CineraBackground())
-                                } label: {
+                                NavigationLink(value: SeriesDownloadsRoute(series: s)) {
                                     SeriesDownloadRow(series: s)
                                 }
                             }

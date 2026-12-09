@@ -53,6 +53,70 @@ public final class LibraryStore {
     public private(set) var unwatchedPicks: [BaseItem] = []
     public private(set) var latestByLibrary: [String: [BaseItem]] = [:]
     public private(set) var collections: [BaseItem] = []
+    /// Collections and playlists that hold films (`.movie`) or TV
+    /// (`.series`), worked out per kind. nil until checked.
+    public private(set) var collectionsByKind: [ItemKind: [BaseItem]] = [:]
+    public private(set) var playlistsByKind: [ItemKind: [BaseItem]] = [:]
+    @ObservationIgnored private var groupingsAt: Date?
+    @ObservationIgnored private var groupingsTask: Task<Void, Never>?
+
+    public func collections(containing kind: ItemKind) -> [BaseItem]? { collectionsByKind[kind] }
+    public func playlists(containing kind: ItemKind) -> [BaseItem]? { playlistsByKind[kind] }
+
+    /// Sorts every collection and playlist into films and TV (a mixed one
+    /// counts for both). Reused for 10 minutes.
+    public func loadGroupings(force: Bool = false) async {
+        if !force, let at = groupingsAt, Date().timeIntervalSince(at) < 600 { return }
+        if let running = groupingsTask { await running.value; return }
+        guard let client = Session.shared.client, !Connectivity.shared.isOffline else { return }
+        let task = Task { await performLoadGroupings(client: client) }
+        groupingsTask = task
+        await task.value
+        groupingsTask = nil
+    }
+
+    private func performLoadGroupings(client: JellyfinClient) async {
+        var q = JellyfinClient.ItemQuery(types: [.boxSet])
+        q.sort = .title
+        guard let all = try? await client.items(q).items else { return }
+        let lists = (try? await client.playlists()) ?? []
+        // Collection id -> kinds inside.
+        var colKinds: [String: Set<ItemKind>] = [:]
+        await withTaskGroup(of: (String, Set<ItemKind>).self) { group in
+            for c in all {
+                group.addTask {
+                    var found: Set<ItemKind> = []
+                    for kind in [ItemKind.movie, .series] {
+                        var cq = JellyfinClient.ItemQuery(parentId: c.id, types: [kind])
+                        cq.limit = 1
+                        cq.light = true
+                        if ((try? await client.items(cq).items.count) ?? 0) > 0 { found.insert(kind) }
+                    }
+                    return (c.id, found)
+                }
+            }
+            for await (id, kinds) in group { colKinds[id] = kinds }
+        }
+        var listKinds: [String: Set<ItemKind>] = [:]
+        await withTaskGroup(of: (String, Set<ItemKind>).self) { group in
+            for p in lists {
+                group.addTask {
+                    let items = (try? await client.playlistItems(p.id)) ?? []
+                    var found: Set<ItemKind> = []
+                    if items.contains(where: { $0.type == .movie }) { found.insert(.movie) }
+                    if items.contains(where: { $0.type == .episode || $0.type == .series || $0.type == .season }) { found.insert(.series) }
+                    return (p.id, found)
+                }
+            }
+            for await (id, kinds) in group { listKinds[id] = kinds }
+        }
+        for kind in [ItemKind.movie, .series] {
+            collectionsByKind[kind] = all.filter { colKinds[$0.id]?.contains(kind) == true }
+            playlistsByKind[kind] = lists.filter { listKinds[$0.id]?.contains(kind) == true }
+        }
+        groupingsAt = Date()
+        DebugLog.write("[Library] groupings: films \(collectionsByKind[.movie]?.count ?? 0) collections, \(playlistsByKind[.movie]?.count ?? 0) playlists; TV \(collectionsByKind[.series]?.count ?? 0) collections, \(playlistsByKind[.series]?.count ?? 0) playlists")
+    }
     public private(set) var customRows: [String: [BaseItem]] = [:]
     public private(set) var playlists: [BaseItem] = []
     public private(set) var homeLoadedAt: Date?
@@ -330,6 +394,9 @@ public final class LibraryStore {
         latestMovies = []; latestEpisodes = []; favourites = []; unwatchedPicks = []
         latestByLibrary = [:]
         collections = []
+        collectionsByKind = [:]
+        playlistsByKind = [:]
+        groupingsAt = nil
         playlists = []
         homeLoadedAt = nil
         Watchlist.shared.reset()
