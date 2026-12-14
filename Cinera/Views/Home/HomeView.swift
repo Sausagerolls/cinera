@@ -106,7 +106,7 @@ struct HomeView: View {
             landscapeRail(section.kind.title, library.nextUp, playsOnTap: true)
         case .latestMovies:
             posterRail(section.kind.title, library.latestMovies,
-                       seeAll: LibraryLink(title: "Films", libraries: library.movieLibraries, types: [.movie]))
+                       seeAll: LibraryLink(title: section.kind.title, libraries: library.movieLibraries, types: [.movie], sort: .dateAdded))
         case .latestEpisodes:
             landscapeRail(section.kind.title, library.latestEpisodes, playsOnTap: false)
         case .watchlist:
@@ -146,7 +146,7 @@ struct HomeView: View {
             if let id = section.libraryId, let lib = library.libraries.first(where: { $0.id == id }),
                LibraryVisibility.shared.isVisible(id) {
                 posterRail("Latest in \(lib.displayName)", library.latestByLibrary[id] ?? [],
-                           seeAll: LibraryLink(title: lib.displayName, libraries: [lib], types: lib.libraryKind.itemTypes))
+                           seeAll: LibraryLink(title: "Latest in \(lib.displayName)", libraries: [lib], types: lib.libraryKind.itemTypes, sort: .dateAdded))
             }
         }
     }

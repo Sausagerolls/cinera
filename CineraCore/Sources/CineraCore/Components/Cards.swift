@@ -255,3 +255,29 @@ public struct Rail<Content: View>: View {
         }
     }
 }
+
+/// Video quality, audio languages and formats, subtitles and file details,
+/// as a quiet two-column list. Empty when the server sent no stream info.
+public struct MediaInfoList: View {
+    let item: BaseItem
+    var labelWidth: CGFloat
+    var font: Font
+    public init(item: BaseItem, labelWidth: CGFloat = 96, font: Font = .footnote) {
+        self.item = item; self.labelWidth = labelWidth; self.font = font
+    }
+    public var body: some View {
+        let rows = item.mediaInfoRows
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(rows, id: \.0) { row in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(row.0).foregroundStyle(.secondary).frame(width: labelWidth, alignment: .leading)
+                        Text(row.1).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(font)
+                }
+            }
+            .textSelection(.enabled)
+        }
+    }
+}

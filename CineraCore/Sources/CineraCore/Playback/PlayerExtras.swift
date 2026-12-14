@@ -112,6 +112,8 @@ public final class PlayerPreferences {
     public var gamma: Double { didSet { d.set(gamma, forKey: "px.gamma") } }
     public var deband: Bool { didSet { d.set(deband, forKey: "px.deband") } }
     public var highQualityScaling: Bool { didSet { d.set(highQualityScaling, forKey: "px.hqscale") } }
+    public var upscaler: AIUpscaler { didSet { d.set(upscaler.rawValue, forKey: "px.upscaler") } }
+    public var detailBoost: DetailBoost { didSet { d.set(detailBoost.rawValue, forKey: "px.detailBoost") } }
 
     // Theme (Pro)
     public var trueBlack: Bool { didSet { d.set(trueBlack, forKey: "px.trueBlack") } }
@@ -131,6 +133,8 @@ public final class PlayerPreferences {
         gamma = d.double(forKey: "px.gamma")
         deband = d.bool(forKey: "px.deband")
         highQualityScaling = d.bool(forKey: "px.hqscale")
+        upscaler = AIUpscaler(rawValue: d.string(forKey: "px.upscaler") ?? "") ?? .off
+        detailBoost = DetailBoost(rawValue: d.string(forKey: "px.detailBoost") ?? "") ?? .medium
         trueBlack = d.bool(forKey: "px.trueBlack")
     }
 
@@ -156,14 +160,14 @@ public final class PlayerPreferences {
 
     public var audioToolsOn: Bool { pro && (dialogueBoost || nightMode) }
     public var pictureToolsOn: Bool {
-        pro && (brightness != 0 || contrast != 0 || saturation != 0 || gamma != 0 || deband || highQualityScaling)
+        pro && (brightness != 0 || contrast != 0 || saturation != 0 || gamma != 0 || deband || highQualityScaling || upscaler != .off)
     }
     /// Audio and picture tools are processed by mpv, so they switch playback to it.
     public var needsMPV: Bool { audioToolsOn || pictureToolsOn }
     public var isTrueBlack: Bool { pro && trueBlack && Theme.shared.appearance == .dark }
 
     public func resetPicture() {
-        brightness = 0; contrast = 0; saturation = 0; gamma = 0; deband = false; highQualityScaling = false
+        brightness = 0; contrast = 0; saturation = 0; gamma = 0; deband = false; highQualityScaling = false; upscaler = .off
     }
 
     /// mpv audio filter chain for the enabled tools, for a track with
@@ -233,5 +237,91 @@ public final class ShowPresets {
     public func set(_ p: ShowPreset, for seriesId: String) {
         presets[seriesId] = p.isEmpty ? nil : p
         if let data = try? JSONEncoder().encode(presets) { UserDefaults.standard.set(data, forKey: key) }
+    }
+}
+
+/// Neural-network upscaling, run by mpv on the GPU as it draws each frame.
+/// Only kicks in when the video is shown noticeably larger than its own
+/// size (e.g. 720p or 1080p on a bigger or sharper screen).
+public enum AIUpscaler: String, CaseIterable, Identifiable, Sendable {
+    case off, auto, liveAction, animation
+
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .off: return "Off"
+        case .auto: return "Automatic"
+        case .liveAction: return "Live Action"
+        case .animation: return "Animation"
+        }
+    }
+    public var detail: String {
+        switch self {
+        case .off: return "Standard scaling."
+        case .auto: return "Picks Animation for animated titles and Live Action for everything else."
+        case .liveAction: return "FSRCNNX: sharper detail and cleaner edges for film and TV."
+        case .animation: return "Anime4K: crisp lines and flat colour for cartoons and anime."
+        }
+    }
+
+    /// The model actually used for an item (resolves Automatic).
+    public func resolved(for item: BaseItem?) -> AIUpscaler {
+        guard self == .auto else { return self }
+        let genres = item?.genres ?? []
+        let animated = genres.contains { g in ["animation", "anime", "animated", "cartoon"].contains { g.lowercased().contains($0) } }
+        return animated ? .animation : .liveAction
+    }
+
+    /// Shader files for mpv's glsl-shaders, empty when off.
+    public var shaderPaths: [String] {
+        let name: String
+        switch self {
+        case .off, .auto: return []
+        case .liveAction: name = "FSRCNNX_x2_8-0-4-1"
+        case .animation: name = "Anime4K_Upscale_CNN_x2_M"
+        }
+        guard let url = Bundle.module.url(forResource: name, withExtension: "glsl", subdirectory: "Shaders") else { return [] }
+        return [url.path]
+    }
+}
+
+/// Contrast-adaptive sharpening (AMD FidelityFX CAS) run after the AI
+/// model, so the result is visibly crisper even on soft or compressed
+/// sources, and when the video already fills the screen.
+public enum DetailBoost: String, CaseIterable, Identifiable, Sendable {
+    case off, low, medium, high
+
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .off: return "Off"
+        case .low: return "Low"
+        case .medium: return "Medium"
+        case .high: return "High"
+        }
+    }
+    /// CAS "Sharpness" (0…1).
+    var sharpness: Double? {
+        switch self {
+        case .off: return nil
+        case .low: return 0.2
+        case .medium: return 0.55
+        case .high: return 1.0
+        }
+    }
+    static var shaderPath: String? {
+        Bundle.module.url(forResource: "CAS", withExtension: "glsl", subdirectory: "Shaders")?.path
+    }
+
+    /// mpv glsl-shaders and glsl-shader-opts for an upscaler with this boost.
+    public static func mpvChain(_ upscaler: AIUpscaler, boost: DetailBoost) -> (shaders: String, opts: String) {
+        guard upscaler != .off, upscaler != .auto else { return ("", "") }
+        var paths = upscaler.shaderPaths
+        var opts = ""
+        if let s = boost.sharpness, let cas = shaderPath {
+            paths.append(cas)
+            opts = String(format: "Sharpness=%.2f", s)
+        }
+        return (paths.joined(separator: ":"), opts)
     }
 }

@@ -224,6 +224,11 @@ private struct AccessibilityPane: View {
 
 private struct PlaybackPane: View {
     @AppStorage("mac.separatePlayerWindow") private var separateWindow = false
+    @State private var paywall = false
+    private var upscaler: Binding<AIUpscaler> {
+        Binding(get: { PlayerPreferences.shared.upscaler },
+                set: { v in if v == .off || ProStore.shared.isPro { PlayerPreferences.shared.upscaler = v } else { paywall = true } })
+    }
     var body: some View {
         @Bindable var s = PlaybackSettings.shared
         let caps = DeviceCapabilities.current
@@ -252,6 +257,21 @@ private struct PlaybackPane: View {
                 Toggle("Play HDR and Dolby Vision", isOn: $s.allowHDR).disabled(!caps.hdrDisplay)
             }
             Section {
+                Picker("AI upscaling", selection: upscaler) {
+                    ForEach(AIUpscaler.allCases) { Text($0.label).tag($0) }
+                }
+                if PlayerPreferences.shared.upscaler != .off {
+                    Picker("Detail boost", selection: Binding(get: { PlayerPreferences.shared.detailBoost },
+                                                         set: { PlayerPreferences.shared.detailBoost = $0 })) {
+                        ForEach(DetailBoost.allCases) { Text($0.label).tag($0) }
+                    }
+                }
+            } header: {
+                HStack { Text("AI Upscaling"); if !ProStore.shared.isPro { ProBadge() } }
+            } footer: {
+                Text(PlayerPreferences.shared.upscaler.detail + " Sharpens video shown larger than its own size. Choose Off to turn it off everywhere.").foregroundStyle(.secondary)
+            }
+            Section {
                 ForEach(caps.details, id: \.name) { row in
                     LabeledContent {
                         Image(systemName: row.ok ? "checkmark.circle.fill" : "minus.circle")
@@ -271,6 +291,7 @@ private struct PlaybackPane: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $paywall) { MacPaywall() }
     }
 }
 

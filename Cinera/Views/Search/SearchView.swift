@@ -2,6 +2,10 @@ import SwiftUI
 import CineraCore
 
 struct SearchView: View {
+    /// Changes whenever the Search tab is chosen: focus the search field then.
+    var activation = 0
+    @FocusState private var searchFocused: Bool
+    @State private var handledActivation = 0
     @State private var query = ""
     @State private var results: [BaseItem] = []
     @State private var searching = false
@@ -75,6 +79,10 @@ struct SearchView: View {
         }
         .navigationTitle("Search")
         .searchable(text: $query, prompt: "Films, shows, episodes")
+        .searchFocused($searchFocused)
+        // Only when the tab is chosen, not when coming back from a title.
+        .onAppear { focusSearch() }
+        .onChange(of: activation) { focusSearch() }
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
             guard q.count >= 2 else { results = []; return }
@@ -89,6 +97,16 @@ struct SearchView: View {
             }
             if !results.isEmpty { SearchHistory.add(q) }
             searching = false
+        }
+    }
+
+    /// The tab switch animates in first; focusing during it is ignored.
+    private func focusSearch() {
+        guard activation != handledActivation else { return }
+        handledActivation = activation
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            searchFocused = true
         }
     }
 

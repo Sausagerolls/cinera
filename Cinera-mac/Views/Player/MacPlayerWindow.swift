@@ -17,6 +17,10 @@ struct MacPlayerWindow: View {
     @State private var isFullScreen = false
     @State private var pip = MacPiP()
     @State private var fill = false
+    @State private var keyMonitor: Any?
+    /// How far the full-screen title bar (and menu bar) reaches down over the
+    /// player while the pointer at the top of the screen reveals it.
+    @State private var titlebarInset: CGFloat = 0
     @State private var showSubtitleSearch = false
     @Environment(\.dismiss) private var dismiss
 
@@ -51,7 +55,7 @@ struct MacPlayerWindow: View {
                 QualitySuggestionBanner(controller: controller)
                 Spacer()
             }
-            .padding(.top, 60)
+            .padding(.top, 60 + titlebarInset)
             .animation(.snappy, value: controller.qualitySuggestion)
 
             if SyncPlayManager.shared.isActive && controlsVisible {
@@ -59,7 +63,7 @@ struct MacPlayerWindow: View {
                     HStack { Spacer(); SyncPlayBadge() }
                     Spacer()
                 }
-                .padding(.top, 24)
+                .padding(.top, 24 + titlebarInset)
                 .padding(.horizontal, 18)
                 .allowsHitTesting(false)
             }
@@ -69,7 +73,7 @@ struct MacPlayerWindow: View {
                     HStack { PlaybackStatsOverlay(controller: controller); Spacer(minLength: 0) }
                     Spacer()
                 }
-                .padding(.top, 70)
+                .padding(.top, 70 + titlebarInset)
                 .padding(.horizontal, 18)
                 .transition(.opacity)
             }
@@ -78,6 +82,7 @@ struct MacPlayerWindow: View {
                 MacPlayerControls(controller: controller, pip: pip, fill: $fill,
                                   showSubtitleSearch: $showSubtitleSearch,
                                   isFullScreen: isFullScreen,
+                                  topInset: titlebarInset,
                                   toggleFullScreen: { window?.toggleFullScreen(nil) },
                                   close: onClose.map { _ in { close() } })
                     .transition(.opacity)
@@ -169,6 +174,8 @@ struct MacPlayerWindow: View {
                 controller.mpv?.debugScreenshot(to: out)
                 DebugLog.write("[SelfTest] mpv screenshot \(out) deband=\(PlayerPreferences.shared.deband) hq=\(PlayerPreferences.shared.highQualityScaling)")
             }
+            if let dir = UserDefaults.standard.string(forKey: "shotUpscaleCompare") { await debugUpscaleCompare(dir) }
+            if UserDefaults.standard.bool(forKey: "shotTitlebarProbe") { await debugTitlebarProbe() }
             if UserDefaults.standard.bool(forKey: "shotAudioStats") {
                 try? await Task.sleep(for: .seconds(4))
                 var samples: [Double] = []
@@ -178,7 +185,7 @@ struct MacPlayerWindow: View {
                 }
                 let px = PlayerPreferences.shared
                 let avg = samples.isEmpty ? .nan : samples.reduce(0, +) / Double(samples.count)
-                DebugLog.write("[SelfTest] audio dialogue=\(px.dialogueBoost) night=\(px.nightMode) pro=\(ProStore.shared.isPro) mpv=\(controller.usesMPV) samples=\(samples.count) RMS \(String(format: "%.1f", avg)) dB min \(String(format: "%.1f", samples.min() ?? .nan)) max \(String(format: "%.1f", samples.max() ?? .nan))")
+                DebugLog.write("[SelfTest] ao=\(controller.mpv?.string("current-ao") ?? "none") pos=\(controller.mpv?.double("time-pos") ?? -1) audio dialogue=\(px.dialogueBoost) night=\(px.nightMode) pro=\(ProStore.shared.isPro) mpv=\(controller.usesMPV) samples=\(samples.count) RMS \(String(format: "%.1f", avg)) dB min \(String(format: "%.1f", samples.min() ?? .nan)) max \(String(format: "%.1f", samples.max() ?? .nan))")
             }
             if UserDefaults.standard.bool(forKey: "shotStalls") {
                 try? await Task.sleep(for: .seconds(6))
@@ -195,7 +202,35 @@ struct MacPlayerWindow: View {
             }
             #endif
         }
+        .onAppear { installKeyMonitor() }
+        // Full screen: follow the title bar macOS slides down from the top,
+        // moving the back button and title below it rather than under it.
+        .task(id: isFullScreen) {
+            guard isFullScreen else {
+                if titlebarInset != 0 { titlebarInset = 0 }
+                return
+            }
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "shotNoTitlebarFollow") { return }
+            #endif
+            while !Task.isCancelled {
+                let inset = revealedTitlebarHeight()
+                if abs(inset - titlebarInset) > 0.5 {
+                    let wasShown = titlebarInset > 0
+                    withAnimation(.easeOut(duration: 0.12)) { titlebarInset = inset }
+                    if inset > 0, !wasShown {
+                        reveal()
+                        if onClose != nil, let window { MacWindowButtons.show(in: window); MacWindowButtons.setVisible(true, in: window) }
+                    } else if inset == 0, wasShown {
+                        reveal()   // restart the timer that hides the controls
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
         .onDisappear {
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            keyMonitor = nil
             Task { await controller.stop() }
         }
         .onChange(of: controller.didFinish) { _, done in if done { close() } }
@@ -233,6 +268,56 @@ struct MacPlayerWindow: View {
         }
     }
 
+
+    #if DEBUG
+    /// Same paused frame with each upscaler setting, in one session.
+    private func debugUpscaleCompare(_ dir: String) async {
+            // Same paused frame, every upscaler, one session.
+            try? await Task.sleep(for: .seconds(6))
+            controller.pause()
+            try? await Task.sleep(for: .seconds(1))
+            let runs: [(String, AIUpscaler, DetailBoost)] = [("off", .off, .off), ("liveAction", .liveAction, .off),
+                                                             ("liveMedium", .liveAction, .medium), ("liveHigh", .liveAction, .high),
+                                                             ("animation", .animation, .medium)]
+            for (name, m, boost) in runs {
+                let chain = DetailBoost.mpvChain(m, boost: boost)
+                controller.mpv?.setProperty("glsl-shader-opts", chain.opts)
+                controller.mpv?.setProperty("glsl-shaders", chain.shaders)
+                try? await Task.sleep(for: .seconds(2))
+                controller.mpv?.debugScreenshot(to: dir + "/ab-\(name).png")
+                let m = name
+                let passes = controller.mpv?.string("vo-passes") ?? "nil"
+                let descs = passes.components(separatedBy: "\"desc\":").dropFirst().map { $0.split(separator: ",").first.map(String.init) ?? "" }
+                DebugLog.write("[SelfTest] \(m) shaders=\(controller.mpv?.string("glsl-shaders") ?? "nil") passes=\(descs.joined(separator: " | ").prefix(900))")
+            }
+            DebugLog.write("[SelfTest] upscale compare saved to \(dir)")
+    }
+    #endif
+
+    /// Space, arrows and M straight to the player. The Playback menu's
+    /// shortcuts depend on SwiftUI's focused value, which can be missing, and a
+    /// control clicked last keeps keyboard focus and takes Space for itself.
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let window, event.window === window, window.attachedSheet == nil,
+                  !(window.firstResponder is NSText),
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+            else { return event }
+            switch event.keyCode {
+            case 49: controller.togglePlay()                 // Space
+            case 123: controller.skipBackward()              // Left
+            case 124: controller.skipForward()               // Right
+            case 126: controller.volume += 0.1               // Up
+            case 125: controller.volume -= 0.1               // Down
+            case 46: controller.isMuted.toggle()             // M
+            default: return event
+            }
+            reveal()
+            return nil
+        }
+    }
+
     private func close() {
         if let onClose {
             if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
@@ -242,6 +327,33 @@ struct MacPlayerWindow: View {
         } else {
             window?.close()
         }
+    }
+
+    #if DEBUG
+    private func debugTitlebarProbe() async {
+        func dump(_ v: NSView, _ depth: Int) -> String {
+            var out = String(repeating: "  ", count: depth) + "\(type(of: v)) \(v.frame) hidden=\(v.isHidden) alpha=\(v.alphaValue)\n"
+            for s in v.subviews { out += dump(s, depth + 1) }
+            return out
+        }
+        for i in 0..<60 {
+            try? await Task.sleep(for: .seconds(0.5))
+            guard let w = window, let b = w.standardWindowButton(.closeButton), let bw = b.window else { continue }
+            DebugLog.write("[Probe] \(i) mouse=\(NSEvent.mouseLocation) inset=\(titlebarInset) ctl=\(controlsVisible) main=\(w.frame) screen=\(w.screen?.frame ?? .zero) bw=\(type(of: bw)) \(bw.frame) same=\(bw === w) btnScreen=\(bw.convertToScreen(b.convert(b.bounds, to: nil)))")
+            if i == 16 || i == 40, let root = bw.contentView?.superview ?? bw.contentView { DebugLog.write("[Probe] tree\n" + dump(root, 0)) }
+        }
+    }
+    #endif
+
+    /// In full screen the traffic lights live in a separate title-bar window
+    /// above the screen; while revealed it overlaps the top of the player.
+    private func revealedTitlebarHeight() -> CGFloat {
+        guard let window, window.styleMask.contains(.fullScreen),
+              let barWindow = window.standardWindowButton(.closeButton)?.window,
+              barWindow !== window, barWindow.isVisible
+        else { return 0 }
+        let overlap = window.frame.maxY - barWindow.frame.minY
+        return overlap < 1 ? 0 : min(overlap.rounded(), 200)
     }
 
     private func reveal() {
@@ -257,6 +369,8 @@ struct MacPlayerWindow: View {
             // A menu or popover is open (tracks, settings, tools, queue):
             // keep the controls until it closes.
             if PlayerOverlayState.shared.isBusy { return }
+            // Full-screen title bar showing: keep the controls with it.
+            if titlebarInset > 0 { return }
             withAnimation(.easeInOut(duration: 0.4)) { controlsVisible = false }
             NSCursor.setHiddenUntilMouseMoves(true)
         }
@@ -271,6 +385,8 @@ struct MacPlayerControls: View {
     @Binding var fill: Bool
     @Binding var showSubtitleSearch: Bool
     var isFullScreen = false
+    /// Room for the full-screen title bar while it is revealed.
+    var topInset: CGFloat = 0
     let toggleFullScreen: () -> Void
     var close: (() -> Void)? = nil
     @State private var showTools = false
@@ -299,9 +415,12 @@ struct MacPlayerControls: View {
                 }
                 Spacer()
             }
-            .padding(.leading, close != nil ? 84 : 28)
+            // Windowed, the in-window player leaves room for the traffic
+            // lights beside the back button. In full screen they sit in the
+            // title bar that slides down, and `topInset` moves the row below it.
+            .padding(.leading, close != nil && !isFullScreen ? 84 : 28)
             .padding(.trailing, 28)
-            .padding(.top, close != nil ? 14 : 38)
+            .padding(.top, topInset > 0 ? topInset + 14 : (close != nil && !isFullScreen ? 14 : 38))
             .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom).allowsHitTesting(false))
 
             Spacer()
@@ -484,6 +603,17 @@ struct MacPlayerTools: View {
                 slider("Gamma", gate($px.gamma))
                 Toggle("Reduce banding", isOn: gate($px.deband))
                 Toggle("High-quality scaling", isOn: gate($px.highQualityScaling))
+                Picker("AI upscaling", selection: gate($px.upscaler)) {
+                    ForEach(AIUpscaler.allCases) { Text($0.label).tag($0) }
+                }
+                .help(px.upscaler.detail + " Works when the video is shown larger than its own size.")
+                if px.upscaler != .off {
+                    Picker("Detail boost", selection: gate($px.detailBoost)) {
+                        ForEach(DetailBoost.allCases) { Text($0.label).tag($0) }
+                    }
+                    @Bindable var c = controller
+                    Toggle("Show original (compare)", isOn: $c.showOriginal)
+                }
                 if pro && px.pictureToolsOn { Button("Reset picture") { px.resetPicture(); controller.refreshTools() } }
             } header: {
                 HStack { Text("Audio & Picture"); if !pro { ProBadge() } }
@@ -836,6 +966,14 @@ enum MacWindowButtons {
             v = view.superview
         }
         for sub in bar.subviews where !buttons.contains(where: { $0 === sub }) && !sub.isHidden {
+            sub.isHidden = true
+            hidden.append(sub)
+        }
+        // The bar's own background (glass in full screen), so only the
+        // traffic lights show over the video.
+        var container: NSView? = bar
+        while let c = container, !String(describing: type(of: c)).contains("TitlebarContainer") { container = c.superview }
+        for sub in container?.subviews ?? [] where String(describing: type(of: sub)).contains("TitlebarBackground") && !sub.isHidden {
             sub.isHidden = true
             hidden.append(sub)
         }

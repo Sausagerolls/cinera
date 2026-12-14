@@ -386,6 +386,7 @@ struct EpisodeSheet: View {
                         HStack(spacing: 6) { ForEach(item.qualityBadges, id: \.self) { QualityBadge($0) } }
                     }
                     if let o = item.overview { Text(o).font(.subheadline).foregroundStyle(.secondary).spoilerBlur(item, text: true) }
+                    MediaInfoList(item: item).padding(.top, 4)
 
                     let chapters = item.chapters ?? []
                     if chapters.count > 1 {

@@ -220,6 +220,12 @@ struct ProBanner: View {
 // MARK: - Playback
 
 struct PlaybackSettingsView: View {
+    @State private var showPaywall = false
+    /// Pro-gated: without Pro, picking a model opens the paywall.
+    private var upscaler: Binding<AIUpscaler> {
+        Binding(get: { PlayerPreferences.shared.upscaler },
+                set: { v in if v == .off || ProStore.shared.isPro { PlayerPreferences.shared.upscaler = v } else { showPaywall = true } })
+    }
     var body: some View {
         @Bindable var s = PlaybackSettings.shared
         let caps = DeviceCapabilities.current
@@ -258,6 +264,22 @@ struct PlaybackSettingsView: View {
                      : "This display doesn't support HDR. Your server converts HDR titles to SDR.")
             }
 
+            Section {
+                Picker("AI Upscaling", selection: upscaler) {
+                    ForEach(AIUpscaler.allCases) { Text($0.label).tag($0) }
+                }
+                if PlayerPreferences.shared.upscaler != .off {
+                    Picker("Detail Boost", selection: Binding(get: { PlayerPreferences.shared.detailBoost },
+                                                         set: { PlayerPreferences.shared.detailBoost = $0 })) {
+                        ForEach(DetailBoost.allCases) { Text($0.label).tag($0) }
+                    }
+                }
+            } header: {
+                HStack { Text("AI Upscaling"); if !ProStore.shared.isPro { ProBadge() } }
+            } footer: {
+                Text(PlayerPreferences.shared.upscaler.detail + " Sharpens video shown larger than its own size. Uses more battery. Choose Off to turn it off everywhere; you can also change it from the player.")
+            }
+
             Section("Hardware Support on This Device") {
                 ForEach(caps.details, id: \.name) { row in
                     LabeledContent {
@@ -291,6 +313,7 @@ struct PlaybackSettingsView: View {
         }
         .scrollContentBackground(.hidden)
         .background(CineraBackground())
+        .sheet(isPresented: $showPaywall) { PaywallView() }
         .navigationTitle("Quality & Playback")
     }
 }

@@ -21,6 +21,8 @@ let package = Package(
             name: "CineraCore",
             dependencies: [.product(name: "MPVKit", package: "MPVKit")],
             path: "Sources/CineraCore",
+            // Neural-network upscaling shaders for mpv (licences in each file).
+            resources: [.copy("Playback/Shaders")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         )
     ]

@@ -331,8 +331,7 @@ public extension BaseItem {
         var out: [String] = []
         let streams = mediaSources?.first?.mediaStreams ?? mediaStreams ?? []
         if let v = streams.first(where: { $0.type == .video }) {
-            let w = v.width ?? 0
-            if w >= 3200 { out.append("4K") } else if w >= 1800 { out.append("HD") }
+            if let r = v.resolutionLabel { out.append(r) }
             switch v.dynamicRange {
             case .dolbyVision: out.append("Dolby Vision")
             case .hdr10Plus: out.append("HDR10+")
@@ -664,4 +663,114 @@ public struct ServerActivity: Decodable, Sendable, Identifiable {
     public var date: Date?
     public var severity: String?
     public var type: String?
+}
+
+// MARK: - Media info (quality and languages of the file)
+
+public extension MediaStream {
+    /// 4K, 1080p, 720p, 576p, 480p or SD. Width-led so letterboxed films
+    /// (1920×800) still count as 1080p.
+    var resolutionLabel: String? {
+        guard type == .video else { return nil }
+        let w = width ?? 0, h = height ?? 0
+        guard w > 0 || h > 0 else { return nil }
+        if w >= 3200 || h >= 1800 { return "4K" }
+        if w >= 1800 || h >= 1000 { return "1080p" }
+        if w >= 1200 || h >= 700 { return "720p" }
+        if h >= 560 { return "576p" }
+        if h >= 460 { return "480p" }
+        return "SD"
+    }
+
+    /// "English", from ISO 639 codes such as "eng"; nil when unknown.
+    var languageName: String? {
+        guard let code = language?.lowercased(), !code.isEmpty, code != "und", code != "unk", code != "mis", code != "zxx" else { return nil }
+        return Locale.current.localizedString(forLanguageCode: code) ?? code.uppercased()
+    }
+
+    var codecName: String? {
+        guard let c = codec?.lowercased(), !c.isEmpty else { return nil }
+        let names = ["hevc": "HEVC", "h265": "HEVC", "h264": "H.264", "avc": "H.264", "av1": "AV1", "vp9": "VP9",
+                     "mpeg2video": "MPEG-2", "mpeg4": "MPEG-4", "vc1": "VC-1",
+                     "truehd": "TrueHD", "eac3": "Dolby Digital Plus", "ac3": "Dolby Digital", "dts": "DTS",
+                     "aac": "AAC", "flac": "FLAC", "opus": "Opus", "mp3": "MP3", "vorbis": "Vorbis",
+                     "alac": "ALAC", "pcm_s16le": "PCM", "pcm_s24le": "PCM"]
+        if c == "dts", let p = profile, p.localizedCaseInsensitiveContains("MA") { return "DTS-HD MA" }
+        return names[c] ?? c.uppercased()
+    }
+
+    var channelName: String? {
+        switch channels ?? 0 {
+        case 0: return nil
+        case 1: return "Mono"
+        case 2: return "Stereo"
+        case 6: return "5.1"
+        case 8: return "7.1"
+        case let n: return "\(n) ch"
+        }
+    }
+
+    var isAtmos: Bool {
+        ((profile ?? "") + " " + (displayTitle ?? "")).localizedCaseInsensitiveContains("atmos")
+    }
+}
+
+public extension BaseItem {
+    private var infoStreams: [MediaStream] { mediaSources?.first?.mediaStreams ?? mediaStreams ?? [] }
+
+    /// Audio languages in file order, without repeats: "English, Japanese".
+    var audioLanguages: [String] {
+        var seen = Set<String>(), out: [String] = []
+        for a in infoStreams where a.type == .audio {
+            let name = a.languageName ?? "Unknown"
+            if seen.insert(name).inserted { out.append(name) }
+        }
+        return out
+    }
+
+    /// Label–value rows describing the file: video quality, each audio
+    /// track's language and format, subtitle languages, container and size.
+    var mediaInfoRows: [(String, String)] {
+        let streams = infoStreams
+        var rows: [(String, String)] = []
+        if let v = streams.first(where: { $0.type == .video }) {
+            var parts = [v.resolutionLabel, v.codecName].compactMap { $0 }
+            switch v.dynamicRange {
+            case .dolbyVision: parts.append("Dolby Vision")
+            case .hdr10Plus: parts.append("HDR10+")
+            case .hdr10: parts.append("HDR10")
+            case .hlg: parts.append("HLG")
+            case .sdr: parts.append("SDR")
+            }
+            if let fps = v.realFrameRate, fps > 0 {
+                parts.append(String(format: fps.rounded() == fps ? "%.0f fps" : "%.3g fps", fps))
+            }
+            if !parts.isEmpty { rows.append(("Video", parts.joined(separator: " · "))) }
+        }
+        let audio = streams.filter { $0.type == .audio }
+        if !audio.isEmpty {
+            let lines = audio.prefix(6).map { a -> String in
+                let fmt = [a.codecName, a.isAtmos ? "Atmos" : nil, a.channelName].compactMap { $0 }.joined(separator: " ")
+                let lang = a.languageName ?? "Unknown"
+                return fmt.isEmpty ? lang : "\(lang) (\(fmt))"
+            }
+            rows.append(("Audio", lines.joined(separator: "\n") + (audio.count > 6 ? "\n+\(audio.count - 6) more" : "")))
+        }
+        var subSeen = Set<String>(), subs: [String] = []
+        for t in streams where t.type == .subtitle {
+            let name = t.languageName ?? "Unknown"
+            if subSeen.insert(name).inserted { subs.append(name) }
+        }
+        if !subs.isEmpty {
+            rows.append(("Subtitles", subs.prefix(8).joined(separator: ", ") + (subs.count > 8 ? " +\(subs.count - 8)" : "")))
+        }
+        if let src = mediaSources?.first {
+            var parts: [String] = []
+            if let c = src.container, !c.isEmpty { parts.append(c.split(separator: ",").first.map { $0.uppercased() } ?? c.uppercased()) }
+            if let size = src.size { parts.append(size.byteString) }
+            if let br = src.bitrate, br > 0 { parts.append(String(format: "%.1f Mbps", Double(br) / 1_000_000)) }
+            if !parts.isEmpty { rows.append(("File", parts.joined(separator: " · "))) }
+        }
+        return rows
+    }
 }

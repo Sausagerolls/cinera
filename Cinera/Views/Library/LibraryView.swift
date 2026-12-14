@@ -13,16 +13,21 @@ struct LibraryView: View {
     @AppStorage("lib.listMode") private var listMode = false
     @State private var showFilters = false
 
-    init(title: String, libraries: [BaseItem], types: [ItemKind]) {
+    private let presetSort: CineraCore.SortOrder?
+
+    init(title: String, libraries: [BaseItem], types: [ItemKind], sort: CineraCore.SortOrder? = nil) {
         self.title = title
         self.libraries = libraries
         self.types = types
-        _browser = State(initialValue: LibraryBrowser(libraryIds: libraries.map(\.id), types: types))
+        self.presetSort = sort
+        _browser = State(initialValue: LibraryBrowser(libraryIds: libraries.map(\.id), types: types, presetSort: sort))
     }
 
-    /// Films or TV pages get Collections and Playlists buttons.
+    /// Films or TV pages get Collections and Playlists buttons (not the
+    /// "Latest" pages opened from Home rows).
     private var groupingKind: ItemKind? {
-        types == [.movie] ? .movie : types == [.series] ? .series : nil
+        guard presetSort == nil else { return nil }
+        return types == [.movie] ? .movie : types == [.series] ? .series : nil
     }
 
     private var columns: [GridItem] {

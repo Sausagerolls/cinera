@@ -54,6 +54,8 @@ enum AppTab: Hashable {
 struct MainTabView: View {
     @Environment(PlayerPresenter.self) private var presenter
     @State private var tab: AppTab = .home
+    /// Bumped each time the Search tab is chosen, so its field opens ready to type.
+    @State private var searchActivation = 0
     @State private var homePath = NavigationPath()
     @Environment(\.horizontalSizeClass) private var hSize
     /// iPad: sidebar/top tabs instead of the bottom tab bar (Appearance).
@@ -67,6 +69,7 @@ struct MainTabView: View {
         TabView(selection: Binding(get: { tab }, set: { new in
             // Home always opens at the top, even if a title was opened from it.
             if new == .home { homePath = NavigationPath() }
+            if new == .search { searchActivation += 1 }
             tab = new
         })) {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) {
@@ -114,7 +117,7 @@ struct MainTabView: View {
                 TabStack { SettingsView() }
             }
             Tab(value: AppTab.search, role: .search) {
-                TabStack { SearchView() }
+                TabStack { SearchView(activation: searchActivation) }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -411,7 +414,7 @@ struct TabStack<Content: View>: View {
                     ServerDashboardView().scrollContentBackground(.hidden).background(CineraBackground())
                 }
                 .navigationDestination(for: LibraryLink.self) { link in
-                    LibraryView(title: link.title, libraries: link.libraries, types: link.types)
+                    LibraryView(title: link.title, libraries: link.libraries, types: link.types, sort: link.sort)
                         .background(CineraBackground())
                 }
         }
@@ -451,6 +454,8 @@ struct LibraryLink: Hashable {
     let title: String
     let libraries: [BaseItem]
     let types: [ItemKind]
+    /// Opening order, e.g. date added for a "Latest" row's header.
+    var sort: CineraCore.SortOrder? = nil
 }
 
 /// Offline notice: a compact pill floating above the tab bar, so it never

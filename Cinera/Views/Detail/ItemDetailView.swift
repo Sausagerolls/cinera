@@ -218,30 +218,18 @@ struct InfoGrid: View {
             ("Studio", (item.studios ?? []).compactMap(\.name).prefix(2).joined(separator: ", ")),
             ("Genres", (item.genres ?? []).joined(separator: ", ")),
             ("Released", Fmt.airDate(item.premiereDate) ?? ""),
-            ("File", fileLine),
-        ].filter { !$0.1.isEmpty }
+        ].filter { !$0.1.isEmpty } + item.mediaInfoRows
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(rows, id: \.0) { row in
                     HStack(alignment: .firstTextBaseline) {
                         Text(row.0).font(.footnote).foregroundStyle(.secondary).frame(width: 96, alignment: .leading)
-                        Text(row.1).font(.footnote)
+                        Text(row.1).font(.footnote).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             .padding(.horizontal, 20)
         }
-    }
-
-    private var fileLine: String {
-        guard let s = item.mediaSources?.first else { return "" }
-        var parts: [String] = []
-        if let c = s.container { parts.append(c.uppercased()) }
-        if let v = s.videoStream {
-            parts.append([v.codec?.uppercased(), v.height.map { "\($0)p" }].compactMap { $0 }.joined(separator: " "))
-        }
-        if let size = s.size { parts.append(size.byteString) }
-        return parts.joined(separator: " · ")
     }
 }
 

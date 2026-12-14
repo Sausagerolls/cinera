@@ -547,6 +547,12 @@ public final class PlayerController {
         }
     }
 
+    /// Compare: draws without AI upscaling until switched back. Not saved.
+    public var showOriginal = false { didSet { if oldValue != showOriginal { applyMPVOptions() } } }
+
+    /// The show's genres, for Automatic upscaling of episodes.
+    @ObservationIgnored private var showGenres: [String]?
+
     /// Tools, subtitle style, delays and track choice for mpv.
     private func applyMPVOptions() {
         guard let mpv else { return }
@@ -563,6 +569,23 @@ public final class PlayerController {
         mpv.setProperty("gamma", String(Int(pro ? px.gamma : 0)))
         mpv.setProperty("deband", pro && px.deband ? "yes" : "no")
         mpv.setProperty("scale", pro && px.highQualityScaling ? "ewa_lanczossharp" : "spline36")
+        // Episodes rarely carry genres: Automatic looks at the show's.
+        if pro, px.upscaler == .auto, item.type == .episode, (item.genres ?? []).isEmpty,
+           showGenres == nil, let sid = item.seriesId {
+            showGenres = []
+            Task { [weak self] in
+                guard let show = try? await Session.shared.client?.item(sid) else { return }
+                self?.showGenres = show.genres ?? []
+                self?.applyMPVOptions()
+            }
+        }
+        var genreSource = item
+        if (genreSource.genres ?? []).isEmpty, let g = showGenres, !g.isEmpty { genreSource.genres = g }
+        let upscaler = pro && !showOriginal ? px.upscaler.resolved(for: genreSource) : .off
+        // mpv's list separator is ":" on Apple platforms; bundle paths have none.
+        let chain = DetailBoost.mpvChain(upscaler, boost: px.detailBoost)
+        mpv.setProperty("glsl-shader-opts", chain.opts)
+        mpv.setProperty("glsl-shaders", chain.shaders)
         // Plain-text subtitle look (ASS keeps its own styling).
         mpv.setProperty("sub-font", px.effectiveFont.mpvFamily)
         mpv.setProperty("sub-color", px.effectiveColour.hex)
@@ -830,6 +853,17 @@ public final class PlayerController {
                              mpv.string("hwdec-current").map { $0 == "no" ? "software" : "hardware (\($0))" }]
                 .compactMap { $0 }.joined(separator: " \u{00B7} "))
             if let fps = mpv.double("estimated-vf-fps") { add("Frame Rate", Self.fps(fps)) }
+            let shaders = mpv.string("glsl-shaders") ?? ""
+            if !shaders.isEmpty {
+                var model = shaders.contains("Anime4K") ? "Animation (Anime4K)" : "Live Action (FSRCNNX)"
+                if shaders.contains("CAS.glsl") { model += " + Detail Boost \(PlayerPreferences.shared.detailBoost.label)" }
+                // The shaders only run when the picture is drawn well above its own size.
+                let vw = Double(mpv.string("video-params/w") ?? "") ?? 0, vh = Double(mpv.string("video-params/h") ?? "") ?? 0
+                let ow = mpv.double("osd-width") ?? 0, oh = mpv.double("osd-height") ?? 0
+                let factor = (vw > 0 && vh > 0) ? min(ow / vw, oh / vh) : 0
+                add("AI Upscaling", model + (factor > 1.2 ? String(format: " \u{00B7} upscaling %.1f\u{00D7}", factor)
+                    : shaders.contains("CAS.glsl") ? " \u{00B7} sharpening only (video already fills the screen)" : " \u{00B7} idle (video already fills the screen)"))
+            }
             if let vb = mpv.double("video-bitrate") {
                 add("Bitrate", [mbps(vb), mpv.double("audio-bitrate").map { "audio " + mbps($0) }].compactMap { $0 }.joined(separator: " \u{00B7} "))
             }

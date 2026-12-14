@@ -19,12 +19,15 @@ public final class MPVMetalLayer: CAMetalLayer {
     }
 
     #if os(macOS)
-    /// EDR must be switched on from the main thread.
+    /// EDR must be switched on from the main thread. MoltenVK sets it from
+    /// mpv's video thread while mpv's core is locked, so waiting for the main
+    /// thread here deadlocks whenever the main thread is itself waiting on
+    /// mpv (a property read, a resize). Hop over without waiting.
     public override var wantsExtendedDynamicRangeContent: Bool {
         get { super.wantsExtendedDynamicRangeContent }
         set {
             if Thread.isMainThread { super.wantsExtendedDynamicRangeContent = newValue }
-            else { DispatchQueue.main.sync { super.wantsExtendedDynamicRangeContent = newValue } }
+            else { DispatchQueue.main.async { super.wantsExtendedDynamicRangeContent = newValue } }
         }
     }
     #endif
@@ -95,6 +98,15 @@ public final class MPVEngine: @unchecked Sendable {
         set("demuxer-readahead-secs", "20")
         set("sub-ass-override", "no")       // keep styled subtitles as authored
         set("audio-channels", "auto-safe")
+        #if os(macOS)
+        // AVFoundation output follows the system device by itself. The
+        // CoreAudio output's device-change listener can fire after mpv has
+        // freed it (crash in hotplug_cb when headphones connect or disconnect).
+        set("ao", "avfoundation,coreaudio")
+        #if DEBUG
+        if let ao = UserDefaults.standard.string(forKey: "shotAO") { set("ao", ao) }
+        #endif
+        #endif
         set("target-colorspace-hint", hdr ? "yes" : "no")
         if !hdr { set("tone-mapping", "auto") }
         #if DEBUG
@@ -197,12 +209,10 @@ public final class MPVEngine: @unchecked Sendable {
     /// drawable size now, even while paused (it otherwise keeps drawing at
     /// the old size until the next frame, pinned to the top-left).
     public func redrawForResize() {
-        guard let mpv else { return }
-        var zoom = 0.0
-        mpv_get_property(mpv, "video-zoom", MPV_FORMAT_DOUBLE, &zoom)
-        var nudged = zoom + 0.000001
-        mpv_set_property(mpv, "video-zoom", MPV_FORMAT_DOUBLE, &nudged)
-        mpv_set_property(mpv, "video-zoom", MPV_FORMAT_DOUBLE, &zoom)
+        // Async commands: this runs on the main thread during window resizes,
+        // and a blocking property call there can stall behind mpv's core.
+        command(["add", "video-zoom", "0.000001"])
+        command(["add", "video-zoom", "-0.000001"])
     }
 
     /// Sets any mpv property from a string (runtime-changeable options).

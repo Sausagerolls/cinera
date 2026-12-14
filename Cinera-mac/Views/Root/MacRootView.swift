@@ -364,7 +364,7 @@ struct MainWindow: View {
                         MacItemDetail(item: item).background(CineraBackground())
                     }
                     .navigationDestination(for: MacLibraryLink.self) { link in
-                        MacLibraryView(title: link.title, libraries: link.libraries, types: link.types)
+                        MacLibraryView(title: link.title, libraries: link.libraries, types: link.types, sort: link.sort)
                             .background(CineraBackground())
                     }
             }
@@ -490,6 +490,8 @@ struct MacLibraryLink: Hashable {
     let title: String
     let libraries: [BaseItem]
     let types: [ItemKind]
+    /// Opening order, e.g. date added for a "Latest" row's header.
+    var sort: CineraCore.SortOrder? = nil
 }
 
 private struct SidebarFooter: View {

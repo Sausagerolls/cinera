@@ -443,13 +443,16 @@ public final class LibraryBrowser {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     private let pageSize = 120
 
-    public init(libraryIds: [String], types: [ItemKind]) {
+    /// `presetSort` opens the grid in that order (e.g. newest first from a
+    /// "Latest" row), remembered separately so the main page keeps its own.
+    public init(libraryIds: [String], types: [ItemKind], presetSort: SortOrder? = nil) {
         self.libraryIds = libraryIds
         self.types = types
-        self.key = "browse.\(types.map(\.rawValue).joined())"
+        let base = "browse.\(types.map(\.rawValue).joined())"
+        self.key = presetSort.map { base + ".preset.\($0.rawValue)" } ?? base
         let d = UserDefaults.standard
-        sort = SortOrder(rawValue: d.string(forKey: key + ".sort") ?? "") ?? .title
-        ascending = d.object(forKey: key + ".asc") as? Bool ?? true
+        sort = SortOrder(rawValue: d.string(forKey: key + ".sort") ?? "") ?? presetSort ?? .title
+        ascending = d.object(forKey: key + ".asc") as? Bool ?? (presetSort?.defaultAscending ?? true)
     }
 
     private func persist() {

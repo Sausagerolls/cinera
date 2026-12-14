@@ -12,11 +12,11 @@ struct MacLibraryView: View {
     @State private var scrollProxy: ScrollViewProxy?
     private let decades = [2020, 2010, 2000, 1990, 1980, 1970, 1960, 1950]
 
-    init(title: String, libraries: [BaseItem], types: [ItemKind]) {
+    init(title: String, libraries: [BaseItem], types: [ItemKind], sort: CineraCore.SortOrder? = nil) {
         self.title = title
         self.libraries = libraries
         self.types = types
-        _browser = State(initialValue: LibraryBrowser(libraryIds: libraries.map(\.id), types: types))
+        _browser = State(initialValue: LibraryBrowser(libraryIds: libraries.map(\.id), types: types, presetSort: sort))
     }
 
     var body: some View {

@@ -165,12 +165,12 @@ struct MacInfoColumn: View {
             ("Studio", (item.studios ?? []).compactMap(\.name).prefix(2).joined(separator: ", ")),
             ("Genres", (item.genres ?? []).joined(separator: ", ")),
             ("Released", Fmt.airDate(item.premiereDate) ?? ""),
-        ].filter { !$0.1.isEmpty }
+        ].filter { !$0.1.isEmpty } + item.mediaInfoRows
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
             ForEach(rows, id: \.0) { r in
-                GridRow {
-                    Text(r.0).foregroundStyle(.secondary)
-                    Text(r.1)
+                GridRow(alignment: .firstTextBaseline) {
+                    Text(r.0).foregroundStyle(.secondary).gridColumnAlignment(.leading)
+                    Text(r.1).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
                 .font(.callout)
             }
@@ -643,6 +643,7 @@ struct MacEpisodeInspector: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .spoilerBlur(item, text: true)
                 }
+                MediaInfoList(item: item, labelWidth: 90, font: .callout).padding(.top, 4)
 
                 let chapters = item.chapters ?? []
                 if chapters.count > 1 {

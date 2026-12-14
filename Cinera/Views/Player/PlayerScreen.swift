@@ -469,6 +469,22 @@ struct PlayerToolsSheet: View {
                 } header: {
                     HStack { Text("Picture"); if !pro { ProBadge() } }
                 }
+                Section {
+                    Picker("AI Upscaling", selection: proBinding($px.upscaler)) {
+                        ForEach(AIUpscaler.allCases) { Text($0.label).tag($0) }
+                    }
+                    if px.upscaler != .off {
+                        Picker("Detail Boost", selection: proBinding($px.detailBoost)) {
+                            ForEach(DetailBoost.allCases) { Text($0.label).tag($0) }
+                        }
+                        @Bindable var c = controller
+                        Toggle("Show Original (Compare)", isOn: $c.showOriginal)
+                    }
+                } header: {
+                    HStack { Text("AI Upscaling"); if !pro { ProBadge() } }
+                } footer: {
+                    Text(px.upscaler.detail + " The AI model rebuilds detail when the video is shown larger than its own size; Detail Boost sharpens on top. Show Original turns both off for a moment so you can compare. Uses more battery.")
+                }
             }
             .navigationTitle("Adjustments")
             .navigationBarTitleDisplayMode(.inline)

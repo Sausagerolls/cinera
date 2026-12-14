@@ -78,7 +78,7 @@ struct MacHomeView: View {
         case .nextUp: MacRail(title: s.kind.title, items: library.nextUp, style: .landscape, playsOnClick: true)
         case .latestMovies:
             MacRail(title: s.kind.title, items: library.latestMovies, style: .poster,
-                    seeAll: MacLibraryLink(title: "Films", libraries: library.movieLibraries, types: [.movie]))
+                    seeAll: MacLibraryLink(title: s.kind.title, libraries: library.movieLibraries, types: [.movie], sort: .dateAdded))
         case .latestEpisodes: MacRail(title: s.kind.title, items: library.latestEpisodes, style: .landscape)
         case .watchlist: MacRail(title: s.kind.title, items: Watchlist.shared.items, style: .poster)
         case .collections:
@@ -100,7 +100,7 @@ struct MacHomeView: View {
         case .library:
             if let id = s.libraryId, let lib = library.libraries.first(where: { $0.id == id }), LibraryVisibility.shared.isVisible(id) {
                 MacRail(title: "Latest in \(lib.displayName)", items: library.latestByLibrary[id] ?? [], style: .poster,
-                        seeAll: MacLibraryLink(title: lib.displayName, libraries: [lib], types: lib.libraryKind.itemTypes))
+                        seeAll: MacLibraryLink(title: "Latest in \(lib.displayName)", libraries: [lib], types: lib.libraryKind.itemTypes, sort: .dateAdded))
             }
         }
     }

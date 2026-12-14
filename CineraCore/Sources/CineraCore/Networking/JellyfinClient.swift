@@ -269,12 +269,22 @@ public struct JellyfinClient: Sendable {
         }
     }
 
+    /// Shows sort by when an episode was last added, matching the
+    /// "Latest" rows, rather than when the show itself first appeared.
+    private static func sortBy(_ q: ItemQuery) -> String {
+        switch q.sort {
+        case .title: return "SortName"
+        case .dateAdded where q.types == [.series]: return "DateLastContentAdded,DateCreated,SortName"
+        default: return "\(q.sort.rawValue),SortName"
+        }
+    }
+
     public func items(_ q: ItemQuery) async throws -> ItemsResponse {
         var query: [String: String?] = [
             "userId": try uid,
             "parentId": q.parentId,
             "recursive": q.recursive ? "true" : "false",
-            "sortBy": q.sort == .title ? "SortName" : "\(q.sort.rawValue),SortName",
+            "sortBy": Self.sortBy(q),
             "sortOrder": q.ascending ? "Ascending" : "Descending",
             "fields": q.fields,
             "enableImageTypes": "Primary,Backdrop,Thumb,Logo",
